@@ -21,6 +21,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,7 +57,10 @@ import app.ninive.core.ReleaseInfo
 import app.ninive.ui.AppState
 import app.ninive.ui.NiniveApp
 import app.ninive.ui.Platform
+import app.ninive.ui.NiniveTheme
 import app.ninive.ui.Section
+import app.ninive.ui.ThemeMode
+import androidx.compose.runtime.collectAsState
 import app.ninive.ui.pal
 import java.io.File
 import java.io.IOException
@@ -68,12 +72,11 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private var appState: AppState? = null
     private var files: CompletableDeferred<List<Uri>>? = null
-    private var folder: CompletableDeferred<Uri?>? = null
     private val allFilesState = mutableStateOf(true)
+    private val picking = mutableStateOf<CompletableDeferred<String?>?>(null)
 
     private val openOne: ActivityResultLauncher<Array<String>> = registerForActivityResult(ActivityResultContracts.OpenDocument()) { files?.complete(listOfNotNull(it)) }
     private val openMany: ActivityResultLauncher<Array<String>> = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files?.complete(it) }
-    private val openTree: ActivityResultLauncher<Uri?> = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { folder?.complete(it) }
 
     private val platform = object : Platform {
         override val appVersion: String = BuildConfig.VERSION_NAME
@@ -99,17 +102,15 @@ class MainActivity : ComponentActivity() {
         }
 
         override suspend fun pickFolder(): String? {
-            val wait = CompletableDeferred<Uri?>()
-            folder = wait
-            openTree.launch(null)
-            val uri = wait.await() ?: return null
-            val path = treeUriToPath(uri)
-            if (path == null) {
-                appState?.message("Escolha uma pasta do armazenamento interno")
+            // Sem o acesso a todos os arquivos não dá para listar as pastas: pede primeiro.
+            if (!canReadAnywhere()) {
+                appState?.message("Permita o acesso a todos os arquivos e toque de novo em Adicionar pasta")
+                requestAllFiles()
                 return null
             }
-            if (!canReadAnywhere()) appState?.message("Permita o acesso aos arquivos para o Nínive ler essa pasta")
-            return path
+            val wait = CompletableDeferred<String?>()
+            picking.value = wait
+            return try { wait.await() } finally { picking.value = null }
         }
 
         override suspend fun pickSave(title: String, suggested: String): File? = withContext(Dispatchers.IO) {
@@ -221,6 +222,10 @@ class MainActivity : ComponentActivity() {
                 app.onBack()
             }
             NiniveApp(app)
+            picking.value?.let { wait ->
+                val theme = app.settings.flow.collectAsState().value.theme
+                val dark = when (theme) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
+                NiniveTheme(dark) { FolderPicker { wait.complete(it) } } }
         }
     }
 

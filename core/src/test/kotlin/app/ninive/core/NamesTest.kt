@@ -16,6 +16,7 @@ class NamesTest {
         check("O Espetacular Homem-Aranha 003 (2015) (Digital) (Tradutor).cbr", "O Espetacular Homem-Aranha", 3.0)
         check("Homem-Aranha - Edição 7 - A Última Caçada.cbz", "Homem-Aranha", 7.0, "A Última Caçada")
         check("Batman_v2_015.cbz", "Batman", 15.0)
+        check("[MultiversoHQ.com]Guerras_Secretas_01[2015].cbz", "Guerras Secretas", 1.0)
         check("Turma da Mônica n° 45.cbr", "Turma da Mônica", 45.0)
         check("One.Piece.c1050.cbz", "One Piece", 1050.0)
         check("Naruto Vol. 03.cbz", "Naruto", 3.0)

@@ -121,8 +121,11 @@ class AppState(val platform: Platform, val engine: Engine, val library: Library,
             if (files.isNotEmpty()) message("Formato não suportado: ${files[0].name}")
             return
         }
-        val books = library.addFiles(ok)
-        if (books.size == 1) open(books[0]) else message(plural(books.size, "arquivo adicionado", "arquivos adicionados"))
+        scope.launch {
+            // Ler os arquivos (nome, tamanho, capa) fora da thread da tela.
+            val books = withContext(Dispatchers.IO) { library.addFiles(ok) }
+            if (books.size == 1) open(books[0]) else message(plural(books.size, "arquivo adicionado", "arquivos adicionados"))
+        }
     }
 
     fun closeReader() {
@@ -143,7 +146,7 @@ class AppState(val platform: Platform, val engine: Engine, val library: Library,
         scope.launch {
             val files = platform.pickFiles("Adicionar arquivos à biblioteca", Format.allExtensions, true)
             if (files.isNotEmpty()) {
-                val n = library.addFiles(files).size
+                val n = withContext(Dispatchers.IO) { library.addFiles(files) }.size
                 message(if (n == 0) "Nenhum arquivo em formato suportado" else plural(n, "arquivo adicionado", "arquivos adicionados"))
             }
         }

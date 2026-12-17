@@ -5,7 +5,7 @@ data class ParsedName(val title: String, val series: String, val number: Double?
 
 object Names {
     private val extension = Regex("""\.(fb2\.zip|[A-Za-z0-9-]{1,8})$""")
-    private val brackets = Regex("""\[[^\]]*]|\{[^}]*}""")
+    private val brackets = Regex("""\[[^\]]*\]|\{[^}]*\}""")
     private val parens = Regex("""\(([^)]*)\)""")
     private val year = Regex("""\b(19[2-9]\d|20\d\d)\b""")
     private val volume = Regex("""(?iu)(?:^|[\s_\-,.(])(?:volume|vol|v|tomo|livro|book|tome)\.?\s*(\d{1,3})(?=$|[\s_\-,.)])""")

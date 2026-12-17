@@ -102,8 +102,15 @@ Cada [release](https://github.com/Ald3b4r4n/Ninive/releases) traz:
 | `Ninive-x.y.z-windows-portable.zip` | Versão portátil (dados na própria pasta, sem atualização automática) |
 | `SHA256SUMS.txt` | Somas para conferir os arquivos |
 
-Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No Android, permita o **acesso aos arquivos** quando
-o app pedir, para ele ler as pastas da biblioteca.
+Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No Android, permita o **acesso a todos os arquivos**
+quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
+Download e o cartão de memória (o seletor do Android recusa algumas delas).
+
+## Novidades da 1.0.1
+
+- Android: escolher qualquer pasta da biblioteca, inclusive **Download**, pelo navegador de pastas do próprio Nínive.
+- Android: corrigido o fechamento ao abrir quadrinhos com colchetes no nome, como `[Site]Guerras_Secretas_01[2015].cbz`.
+- Arquivos novos são lidos fora da thread da tela (sem travar ao adicionar arquivos grandes).
 
 ## Estrutura
 
