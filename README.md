@@ -1,0 +1,147 @@
+<p align="center">
+  <img src="art/ninive.png" width="128" alt="Ícone do Nínive">
+</p>
+
+<h1 align="center">Nínive</h1>
+
+<p align="center">
+  Biblioteca, leitor e editor de <b>PDF, e-books, quadrinhos e documentos</b> para <b>Windows</b> e <b>Android</b>.<br>
+  Feito 100% em Kotlin com Compose, sobre o motor <a href="https://mupdf.com/">MuPDF</a>.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Ald3b4r4n/Ninive/releases/latest"><b>⬇ Baixar a última versão</b></a>
+</p>
+
+<p align="center">
+  <img src="docs/capturas/inicio.png" width="720" alt="Início da biblioteca no Windows">
+</p>
+
+O nome vem da biblioteca de Assurbanipal, em Nínive, uma das primeiras grandes bibliotecas organizadas do mundo.
+
+## O que ele faz
+
+### Biblioteca
+- Você escolhe as pastas; o Nínive encontra os arquivos, mostra **a capa de cada um** e separa em **Quadrinhos, Livros, Documentos e Textos**.
+- **Quadrinhos são agrupados por série e ordenados pelo número** da edição, lido do nome do arquivo (`Homem-Aranha 012.cbz`, `Batman_v2_015.cbr`, `X-Men #3.cbz`) ou do `ComicInfo.xml`. A série mostra quantas edições você tem, quantas já leu, quais números faltam e o botão **Continuar #n**.
+- **Continuar lendo** e **Próxima edição** no início, favoritos, busca por título, série ou autor, ordenação, seleção de vários itens, edição dos dados (título, série, número, autor, leitura da direita para a esquerda).
+- Os arquivos ficam onde estão: o Nínive não move nem copia nada.
+
+<p align="center">
+  <img src="docs/capturas/serie.png" width="49%" alt="Série de quadrinhos com as edições em ordem">
+  <img src="docs/capturas/livros.png" width="49%" alt="Estante de livros com explicação ao passar o mouse">
+</p>
+
+### Leitor
+- Uma página, **duas páginas** (lado a lado, como uma revista aberta) ou rolagem contínua; leitura da direita para a esquerda para mangá.
+- E-books com **texto refluído**: tamanho da letra, fonte, margens, espaço entre linhas e alinhamento; a página onde você estava é mantida ao mudar o tamanho.
+- Cores de leitura: normal, **sépia** e **escura** (também para quadrinhos e DjVu).
+- Sumário, marcadores, miniaturas das páginas, **busca sem ligar para acentos**, seleção e cópia de texto, links internos.
+- Zoom por pinça, Ctrl + roda ou teclado; tela cheia (F11); a posição de leitura de cada arquivo é guardada.
+
+<p align="center">
+  <img src="docs/capturas/leitor-hq.png" width="49%" alt="Quadrinho em duas páginas">
+  <img src="docs/capturas/leitor-sepia.png" width="49%" alt="Livro em sépia com o sumário aberto">
+</p>
+
+### Editor de PDF
+- **Destacar, sublinhar e riscar** texto, caneta livre, retângulo, elipse, linha e seta, **caixa de texto**, notas, imagens e **assinatura** desenhada (guardada para as próximas vezes).
+- **Corrigir texto** de uma linha do PDF, **tarjar** (apaga de verdade o conteúdo por baixo), preencher **formulários**.
+- **Organizar páginas**: girar, mover, apagar, página em branco, inserir outro PDF ou imagem, extrair páginas para um PDF novo.
+- Desfazer/refazer, salvar ou salvar uma cópia, **proteger com senha**.
+- Qualquer outro formato pode ser **exportado para PDF**.
+
+<p align="center">
+  <img src="docs/capturas/editor-pdf.png" width="49%" alt="Editor de PDF com destaque, sublinhado, seta, texto e nota">
+  <img src="docs/capturas/paginas.png" width="49%" alt="Organizar páginas do PDF">
+</p>
+
+### No celular
+
+<p align="center">
+  <img src="docs/capturas/celular-quadrinhos.png" width="240" alt="Quadrinhos no celular">
+  <img src="docs/capturas/celular-leitor.png" width="240" alt="Leitor de quadrinhos no celular">
+</p>
+
+### Tema escuro, ajustes e Sobre
+
+<p align="center">
+  <img src="docs/capturas/escuro.png" width="49%" alt="Biblioteca no tema escuro">
+  <img src="docs/capturas/leitor-escuro.png" width="49%" alt="Livro com cores escuras">
+</p>
+<p align="center">
+  <img src="docs/capturas/ajustes.png" width="49%" alt="Ajustes">
+  <img src="docs/capturas/sobre.png" width="49%" alt="Tela Sobre com verificação de atualização">
+</p>
+
+Todo botão tem uma **explicação ao passar o mouse** (pode ser desligada nos ajustes). A tela **Sobre** procura atualizações no
+GitHub Releases: baixa, confere o SHA-256 (e, no Android, o pacote e a assinatura) e abre o instalador.
+
+## Formatos
+
+| Tipo | Formatos | Observações |
+|---|---|---|
+| PDF | `.pdf` | Leitura e edição completas |
+| E-books | `.epub` (refluído e layout fixo), `.mobi`, `.azw3`, `.kfx`, `.fb2`, `.iba` | Kindle e Apple Books sem DRM; KFX e IBA com o texto e as imagens |
+| Quadrinhos | `.cbz`, `.cbr`, `.cb7`, `.cbt`, `.djvu` | Também `.zip`, `.rar`, `.7z` e `.tar` com imagens |
+| Texto | `.txt`, `.md`, `.log`, `.nfo` | Editor de texto embutido; mantém a codificação e as quebras de linha do arquivo |
+| Documentos | `.docx`, `.doc`, `.odt`, `.rtf`, `.pages` | Convertidos para leitura, com títulos, listas, tabelas e imagens |
+| Página fixa | `.xps`, `.oxps`, `.ps`, `.eps` | PostScript pelo Ghostscript |
+
+Arquivos com DRM (Kindle, Adobe) não podem ser abertos, como em qualquer leitor livre.
+
+## Downloads
+
+Cada [release](https://github.com/Ald3b4r4n/Ninive/releases) traz:
+
+| Arquivo | Plataforma |
+|---|---|
+| `Ninive-x.y.z-android.apk` | Android 8.0 ou mais novo, 64 bits (arm64) |
+| `Ninive-x.y.z-windows-setup.exe` | Instalador para Windows 10/11 (64 bits) |
+| `Ninive-x.y.z-windows.msi` | Pacote MSI para Windows |
+| `Ninive-x.y.z-windows-portable.zip` | Versão portátil (dados na própria pasta, sem atualização automática) |
+| `SHA256SUMS.txt` | Somas para conferir os arquivos |
+
+Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No Android, permita o **acesso aos arquivos** quando
+o app pedir, para ele ler as pastas da biblioteca.
+
+## Estrutura
+
+```
+core/      Abertura e conversão dos formatos, edição de PDF, biblioteca e atualização — Kotlin/JVM
+fitz/      Ponte Java do MuPDF (desktop)
+ui/        Interface Compose compartilhada pelo Windows e pelo Android
+desktop/   App Windows (Compose Multiplatform), instalador e capturas de tela
+android/   App Android (Jetpack Compose)
+native/    Scripts que compilam MuPDF, DjVuLibre e Ghostscript (Windows x64 e Android arm64)
+art/       Ícone; scripts/make_icon.py gera todas as variações
+scripts/   Build, publicação e geração de amostras para os testes
+```
+
+## Compilar
+
+Requisitos: JDK 17 e Android SDK (`local.properties` com `sdk.dir`). Não é preciso Android Studio nem emulador.
+As bibliotecas nativas são geradas uma vez por `native/build-all.sh` (MSYS2 + llvm-mingw + Android NDK).
+
+```powershell
+# Tudo: testes, APK, instalador, MSI e portátil em dist\; depois apaga os resíduos de build
+.\scripts\build.ps1
+
+# Partes isoladas (cache do Gradle e temporários ficam dentro da pasta do projeto)
+.\scripts\gradle.ps1 :core:test
+.\scripts\gradle.ps1 :desktop:screenshots
+.\scripts\gradle.ps1 :android:assembleRelease
+
+# Publicar dist\ como release e apagar as releases antigas
+.\scripts\release.ps1
+```
+
+O APK é assinado pela chave indicada em `keystore.properties` (fora do Git). Guarde uma cópia dela: sem a mesma chave o
+Android não aceita atualizar o app instalado.
+
+## Licença
+
+[GNU AGPL-3.0 ou posterior](LICENSE), a mesma do MuPDF, que o Nínive usa. Também usa DjVuLibre (GPL), Ghostscript (AGPL),
+Apache POI, Commons Compress, junrar e XZ for Java.
+
+Desenvolvido por **Antônio Rafael** — A&R Software Development.

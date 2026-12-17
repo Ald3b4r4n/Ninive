@@ -1,0 +1,22 @@
+.gradle/
+.kotlin/
+build/
+**/build/
+dist/
+# Fontes nativas, objetos, cache do Gradle e temporários (tudo no D, apagado após a build)
+.work/
+.gradle-home/
+# Bibliotecas nativas geradas por native/build-all.sh
+native/windows/
+native/android/
+local.properties
+*.iml
+.idea/
+.vscode/
+hs_err_pid*.log
+replay_pid*.log
+# Assinatura do APK: nunca versionar
+keystore/
+keystore.properties
+*.jks
+*.keystore
