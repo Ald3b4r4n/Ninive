@@ -138,6 +138,7 @@ class ReaderState(val app: AppState, book: Book) {
     var edges = true to true
     fun atEdge(down: Boolean) = if (down) edges.second else edges.first
     var topBar by mutableStateOf(0)
+    var bottomBar by mutableStateOf(0)
     var panel by mutableStateOf(SidePanel.NONE)
     var toc by mutableStateOf<List<TocItem>>(emptyList())
         private set

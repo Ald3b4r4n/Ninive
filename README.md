@@ -107,6 +107,10 @@ Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No 
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
 
+## Novidades da 1.0.3
+
+- Leitor: com zoom, dá para empurrar a página para fora das barras de cima e de baixo e ver o topo e o fundo inteiros (antes, títulos no alto da página ficavam escondidos atrás da barra e não dava para chegar a eles).
+
 ## Novidades da 1.0.2
 
 - Leitor: **toque duplo** liga e desliga o zoom (no Windows, clique duplo); a pinça continua funcionando.

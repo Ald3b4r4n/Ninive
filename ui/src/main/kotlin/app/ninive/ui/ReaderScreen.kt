@@ -282,9 +282,13 @@ private fun Spread(r: ReaderState, pages: List<Int>, w: Float, h: Float, current
     val total = ratios.sum() * ph + gap * (pages.size - 1)
     val mx = maxOf(0f, (total - w) / 2)
     val my = maxOf(0f, (ph - h) / 2)
+    // As barras ficam por cima da página: com zoom, deixa empurrar a página para fora delas e ver o topo e o fundo.
+    val under = r.bars && !r.editing && z > 1.01f
+    val topRoom = if (under) r.topBar.toFloat() else 0f
+    val bottomRoom = if (under) r.bottomBar.toFloat() else 0f
     if (current) {
-        val clamped = Offset(r.pan.x.coerceIn(-mx, mx), r.pan.y.coerceIn(-my, my))
-        r.edges = (clamped.y <= -my + 1f) to (clamped.y >= my - 1f)
+        val clamped = Offset(r.pan.x.coerceIn(-mx, mx), r.pan.y.coerceIn(-(my + bottomRoom), my + topRoom))
+        r.edges = (clamped.y <= -(my + bottomRoom) + 1f) to (clamped.y >= my + topRoom - 1f)
         if (clamped != r.pan) SideEffect { r.pan = clamped }
     }
     val off = if (current) r.pan else Offset.Zero
@@ -576,7 +580,7 @@ private fun BoxScope.Bars(r: ReaderState, settings: Settings) {
         }
         if (r.editing) EditBar(r, settings)
     }
-    if (!r.editing) BottomSlider(r, Modifier.align(Alignment.BottomCenter).background(bar))
+    if (!r.editing) BottomSlider(r, Modifier.align(Alignment.BottomCenter).onSizeChanged { r.bottomBar = it.height }.background(bar))
 }
 
 private fun subtitleOf(r: ReaderState): String {
