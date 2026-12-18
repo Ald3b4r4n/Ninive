@@ -37,7 +37,8 @@ O nome vem da biblioteca de Assurbanipal, em Nínive, uma das primeiras grandes 
 - E-books com **texto refluído**: tamanho da letra, fonte, margens, espaço entre linhas e alinhamento; a página onde você estava é mantida ao mudar o tamanho.
 - Cores de leitura: normal, **sépia** e **escura** (também para quadrinhos e DjVu).
 - Sumário, marcadores, miniaturas das páginas, **busca sem ligar para acentos**, seleção e cópia de texto, links internos.
-- Zoom por pinça, Ctrl + roda ou teclado; tela cheia (F11); a posição de leitura de cada arquivo é guardada.
+- Zoom por pinça, **toque duplo** (amplia no ponto tocado; outro toque duplo volta ao tamanho da tela), Ctrl + roda ou teclado;
+  com zoom, arraste a página com um dedo (ou com o mouse) para ver qualquer parte dela. Tela cheia (F11); a posição de leitura de cada arquivo é guardada.
 
 <p align="center">
   <img src="docs/capturas/leitor-hq.png" width="49%" alt="Quadrinho em duas páginas">
@@ -105,6 +106,12 @@ Cada [release](https://github.com/Ald3b4r4n/Ninive/releases) traz:
 Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No Android, permita o **acesso a todos os arquivos**
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
+
+## Novidades da 1.0.2
+
+- Leitor: **toque duplo** liga e desliga o zoom (no Windows, clique duplo); a pinça continua funcionando.
+- Leitor: com a página ampliada, arraste com um dedo para percorrer a imagem, inclusive com o dedo que sobra depois da pinça.
+- Com zoom, tocar na borda não vira mais a página por engano; o toque simples espera um instante para não confundir com o toque duplo.
 
 ## Novidades da 1.0.1
 

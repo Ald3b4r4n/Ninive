@@ -59,6 +59,7 @@ class Draft(val page: Int, val tool: EditTool, val points: List<Vec>)
 private var draft by mutableStateOf<Draft?>(null)
 private var areaWidth = 1f
 private var lastTurn = 0L
+private const val DOUBLE_TAP_WAIT = 320L
 
 @Composable
 fun ReaderScreen(r: ReaderState) {
@@ -169,37 +170,62 @@ private fun Pages(r: ReaderState, settings: Settings) {
     }
 }
 
-/** Pinça, Ctrl + roda e arrastar a página ampliada. */
+/** Pinça, toque duplo, Ctrl + roda e arrastar a página ampliada. */
 private fun Modifier.zoomGestures(r: ReaderState) = pointerInput(r) {
+    var lastUp = 0L
+    var lastUpAt = Offset.Zero
     awaitEachGesture {
         val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        var pinching = false
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val reading = !(r.editing && r.tool != EditTool.READ)
+        // Segundo toque logo depois do primeiro, no mesmo lugar: liga ou desliga o zoom.
+        if (reading && first.uptimeMillis - lastUp < viewConfiguration.doubleTapTimeoutMillis &&
+            (first.position - lastUpAt).getDistance() < 48.dp.toPx()
+        ) {
+            lastUp = 0L
+            first.consume()
+            r.doubleTap(first.position - center)
+            while (true) {
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                e.changes.forEach { it.consume() }
+                if (e.changes.none { it.pressed }) return@awaitEachGesture
+            }
+        }
+        var moved = false
         var panning = false
         var travel = Offset.Zero
-        val center = Offset(size.width / 2f, size.height / 2f)
         while (true) {
             val e = awaitPointerEvent(PointerEventPass.Initial)
-            val pressed = e.changes.count { it.pressed }
-            if (pressed >= 2) {
-                pinching = true
+            val down = e.changes.filter { it.pressed }
+            if (down.size >= 2) {
+                moved = true
                 r.zoomBy(e.calculateZoom(), e.calculateCentroid(useCurrent = true) - center)
                 if (r.mode != ViewMode.SCROLL) r.pan += e.calculatePan()
                 e.changes.forEach { it.consume() }
-            } else if (pinching) {
-                e.changes.forEach { it.consume() }
-            } else if (pressed == 1 && r.mode != ViewMode.SCROLL && (r.zoom > 1.01f) && !(r.editing && r.tool != EditTool.READ)) {
-                val c = e.changes.first()
-                val drag = first.type == PointerType.Touch || r.comic
-                if (drag) {
-                    travel += c.positionChange()
-                    if (panning || travel.getDistance() > viewConfiguration.touchSlop) {
-                        panning = true
-                        r.pan += c.positionChange()
-                        c.consume()
-                    }
+            } else if (down.size == 1 && r.mode != ViewMode.SCROLL && r.zoom > 1.01f && reading &&
+                (first.type == PointerType.Touch || r.comic)
+            ) {
+                // Um dedo move a página ampliada, inclusive o que sobrou depois da pinça.
+                val c = down[0]
+                val step = c.position - c.previousPosition
+                travel += step
+                if (panning || travel.getDistance() > viewConfiguration.touchSlop) {
+                    panning = true
+                    moved = true
+                    r.pan += step
                 }
+                if (panning) c.consume()
+            } else if (down.size == 1 && (down[0].position - first.position).getDistance() > viewConfiguration.touchSlop) {
+                moved = true
             }
-            if (e.changes.none { it.pressed }) break
+            if (down.isEmpty()) {
+                val up = e.changes.firstOrNull()
+                if (!moved && up != null && up.uptimeMillis - first.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                    lastUp = up.uptimeMillis
+                    lastUpAt = up.position
+                } else lastUp = 0L
+                break
+            }
         }
     }
 }.pointerInput(r) {
@@ -359,8 +385,16 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float) {
                 }
                 r.notes[p].orEmpty().lastOrNull { it.kind == Note.Kind.TEXT && it.box.contains(v.x, v.y) && it.contents.isNotBlank() }?.let { r.ask = Ask.ShowNote(it.contents); return }
                 val x = (origin.x + at.x) / areaWidth
-                if (r.mode != ViewMode.SCROLL && (touch || r.comic) && (x < 0.28f || x > 0.72f)) r.turn((x > 0.5f) != r.rightToLeft)
-                else if (touch) r.bars = !r.bars
+                val zoomed = r.mode != ViewMode.SCROLL && r.zoom > 1.01f
+                val turn = r.mode != ViewMode.SCROLL && (touch || r.comic) && !zoomed && (x < 0.28f || x > 0.72f)
+                if (!turn && !touch) return
+                // Espera para ver se é um toque duplo (zoom) antes de virar a página ou mostrar as barras.
+                val taps = r.doubleTaps
+                r.scope.launch {
+                    delay(DOUBLE_TAP_WAIT)
+                    if (r.doubleTaps != taps) return@launch
+                    if (turn) r.turn((x > 0.5f) != r.rightToLeft) else r.bars = !r.bars
+                }
             }
             else -> Unit
         }

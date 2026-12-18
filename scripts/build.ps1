@@ -7,10 +7,12 @@
   .\scripts\build.ps1                  # versão do gradle.properties
   .\scripts\build.ps1 -Version 1.1.0
   .\scripts\build.ps1 -KeepCache       # mantém o cache do Gradle (.work) para a próxima build ser rápida
+  .\scripts\build.ps1 -SkipTests       # pula :core:test (quando os testes já rodaram à parte)
 #>
 param(
     [string]$Version,
-    [switch]$KeepCache
+    [switch]$KeepCache,
+    [switch]$SkipTests
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -30,8 +32,9 @@ Write-Host "==> Nínive $Version" -ForegroundColor Cyan
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 New-Item -ItemType Directory dist | Out-Null
 
+$tests = if ($SkipTests) { @() } else { @(':core:test') }
 & (Join-Path $PSScriptRoot 'gradle.ps1') "-Pninive.version=$Version" '--no-configuration-cache' `
-    :core:test :android:assembleRelease :desktop:packageExe :desktop:packageMsi :desktop:createDistributable
+    @tests :android:assembleRelease :desktop:packageExe :desktop:packageMsi :desktop:createDistributable
 if ($LASTEXITCODE -ne 0) { throw 'Falha na build do Gradle.' }
 
 $apk = Get-ChildItem android\build\outputs\apk\release -Filter *.apk | Select-Object -First 1

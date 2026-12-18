@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import kotlin.math.abs
 
 sealed interface Phase {
     data object Loading : Phase
@@ -389,6 +390,19 @@ class ReaderState(val app: AppState, book: Book) {
     fun setTint(t: PageTint) {
         app.settings.update { it.copy(tint = t) }
         if (reflow) relayout(0) else allVersion++
+    }
+
+    /** Conta os toques duplos: um toque simples espera um pouco e desiste se vier o segundo. */
+    var doubleTaps = 0
+
+    /** Toque duplo: amplia no ponto tocado ou volta ao tamanho da tela. */
+    fun doubleTap(at: Offset) {
+        doubleTaps++
+        when {
+            mode == ViewMode.SCROLL -> zoom = if (abs(zoom - 1f) > 0.01f) 1f else 2f
+            zoom > 1.01f -> { zoom = 1f; pan = Offset.Zero }
+            else -> zoomBy(2.5f, at)
+        }
     }
 
     fun zoomBy(f: Float, center: Offset = Offset.Zero) {
