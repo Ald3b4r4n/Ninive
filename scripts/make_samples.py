@@ -7,7 +7,7 @@ Precisa de Pillow e PyMuPDF. DOC, DOCX, RTF, ODT e XPS vêm do Word (scripts/mak
 import base64, io, math, os, random, struct, subprocess, sys, tarfile, zipfile, zlib
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
-OUT = sys.argv[1]
+OUT = os.path.abspath(sys.argv[1])
 FONTS = "C:/Windows/Fonts/"
 
 def font(name, size):

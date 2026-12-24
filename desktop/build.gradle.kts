@@ -102,3 +102,13 @@ tasks.register<JavaExec>("screenshots") {
     jvmArgs("-Djava.library.path=${rootProject.file("native/windows").absolutePath}", "-Dninive.samples=${rootProject.file(".work/samples").absolutePath}", "-Xmx3g", "-Dfile.encoding=UTF-8")
     args(providers.gradleProperty("shotsDir").orElse(rootProject.file(".work/shots").absolutePath).get())
 }
+
+// Usa os gestos do leitor na interface real (toque e mouse) e confere para onde a página foi.
+tasks.register<JavaExec>("gestures") {
+    group = "verification"
+    classpath = sourceSets["test"].runtimeClasspath
+    workingDir = rootProject.projectDir
+    mainClass.set("app.ninive.desktop.GesturesKt")
+    jvmArgs("-Djava.library.path=${rootProject.file("native/windows").absolutePath}", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8")
+    args(rootProject.file(".work/gestos").absolutePath)
+}

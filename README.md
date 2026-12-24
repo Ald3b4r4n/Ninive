@@ -107,6 +107,14 @@ Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No 
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
 
+## Novidades da 1.0.4
+
+- PDF: com zoom, arraste com um dedo ou com o mouse para ir a qualquer ponto da página, inclusive na diagonal. Antes, na rolagem contínua (o modo padrão dos PDFs) e com o mouse, a página não saía do lugar.
+- A pinça e o toque duplo ampliam no ponto tocado, e dois dedos movem a página mesmo com uma ferramenta de edição escolhida.
+- Editor: com Caixa de texto, Nota, Corrigir texto ou Mover (fora de uma anotação), arrastar move a página ampliada. Caneta, marca-texto e formas continuam desenhando.
+- Rolagem contínua: o começo e o fim do documento não ficam mais escondidos atrás das barras.
+- Windows: com zoom, para selecionar texto segure o botão um instante antes de arrastar. **Shift + roda** anda para os lados.
+
 ## Novidades da 1.0.3
 
 - Leitor: com zoom, dá para empurrar a página para fora das barras de cima e de baixo e ver o topo e o fundo inteiros (antes, títulos no alto da página ficavam escondidos atrás da barra e não dava para chegar a eles).
@@ -147,6 +155,7 @@ As bibliotecas nativas são geradas uma vez por `native/build-all.sh` (MSYS2 + l
 
 # Partes isoladas (cache do Gradle e temporários ficam dentro da pasta do projeto)
 .\scripts\gradle.ps1 :core:test
+.\scripts\gradle.ps1 :desktop:gestures
 .\scripts\gradle.ps1 :desktop:screenshots
 .\scripts\gradle.ps1 :android:assembleRelease
 

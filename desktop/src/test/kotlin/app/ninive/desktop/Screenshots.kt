@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.unit.Density
 import app.ninive.core.Engine
 import app.ninive.core.Library
@@ -106,6 +107,58 @@ class Stage(samples: File, val w: Int, val h: Int, dark: Boolean = false, scale:
         pointer(PointerEventType.Press, Offset(x, y), true, right)
         pointer(PointerEventType.Release, Offset(x, y), false, right)
         Thread.sleep(360)
+    }
+
+    /** Arrasta passando pelos pontos, com o dedo ou com o mouse. [hold]: segura antes de mover. */
+    fun drag(from: Offset, to: Offset, touch: Boolean, hold: Boolean = false) {
+        fun send(t: PointerEventType, at: Offset, down: Boolean) = ui {
+            now += 16_000_000
+            scene.sendPointerEvent(
+                t, at, timeMillis = now / 1_000_000, type = if (touch) PointerType.Touch else PointerType.Mouse,
+                buttons = PointerButtons(isPrimaryPressed = down), button = if (t == PointerEventType.Move) null else PointerButton.Primary,
+            )
+            scene.render(now).close()
+        }
+        if (!touch) send(PointerEventType.Move, from, false)
+        send(PointerEventType.Press, from, true)
+        if (hold) { Thread.sleep(700); settle(12, 60) }
+        for (i in 1..20) send(PointerEventType.Move, from + (to - from) * (i / 20f), true)
+        // Parado no fim: solta sem embalo.
+        repeat(12) { send(PointerEventType.Move, to, true) }
+        send(PointerEventType.Release, to, false)
+        settle()
+    }
+
+    /** Dois dedos em volta de um ponto: a distância entre eles vai de [from] a [to] enquanto o ponto anda [walk]. */
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+    fun pinch(center: Offset, from: Float, to: Float, walk: Offset) {
+        fun send(t: PointerEventType, k: Float, a: Boolean, b: Boolean) = ui {
+            now += 16_000_000
+            val c = center + walk * k
+            val half = Offset((from + (to - from) * k) / 2f, 0f)
+            scene.sendPointerEvent(
+                t,
+                listOf(
+                    androidx.compose.ui.scene.ComposeScenePointer(androidx.compose.ui.input.pointer.PointerId(1), c - half, a, PointerType.Touch),
+                    androidx.compose.ui.scene.ComposeScenePointer(androidx.compose.ui.input.pointer.PointerId(2), c + half, b, PointerType.Touch),
+                ),
+                timeMillis = now / 1_000_000,
+            )
+            scene.render(now).close()
+        }
+        send(PointerEventType.Press, 0f, true, false)
+        send(PointerEventType.Press, 0f, true, true)
+        for (i in 1..20) send(PointerEventType.Move, i / 20f, true, true)
+        repeat(12) { send(PointerEventType.Move, 1f, true, true) }
+        send(PointerEventType.Release, 1f, true, false)
+        send(PointerEventType.Release, 1f, false, false)
+        settle()
+    }
+
+    /** Cópia do que está na tela, para ler cores. */
+    fun <T> look(block: (org.jetbrains.skia.Bitmap) -> T): T = ui {
+        now += 16_000_000
+        scene.render(now).use { img -> org.jetbrains.skia.Bitmap.makeFromImage(img).use(block) }
     }
 
     fun shot(file: File) {

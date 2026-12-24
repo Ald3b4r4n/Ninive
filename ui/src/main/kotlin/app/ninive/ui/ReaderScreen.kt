@@ -1,5 +1,11 @@
 package app.ninive.ui
 
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -193,6 +199,9 @@ private fun Modifier.zoomGestures(r: ReaderState) = pointerInput(r) {
         }
         var moved = false
         var panning = false
+        var selecting = false
+        val speed = VelocityTracker()
+        r.scrollFling?.invoke(Offset.Zero)
         var travel = Offset.Zero
         while (true) {
             val e = awaitPointerEvent(PointerEventPass.Initial)
@@ -200,25 +209,31 @@ private fun Modifier.zoomGestures(r: ReaderState) = pointerInput(r) {
             if (down.size >= 2) {
                 moved = true
                 r.zoomBy(e.calculateZoom(), e.calculateCentroid(useCurrent = true) - center)
-                if (r.mode != ViewMode.SCROLL) r.pan += e.calculatePan()
+                r.panBy(e.calculatePan())
                 e.changes.forEach { it.consume() }
-            } else if (down.size == 1 && r.mode != ViewMode.SCROLL && r.zoom > 1.01f && reading &&
-                (first.type == PointerType.Touch || r.comic)
-            ) {
-                // Um dedo move a página ampliada, inclusive o que sobrou depois da pinça.
+            } else if (down.size == 1 && r.dragsPage && !selecting) {
+                // Um dedo (ou o mouse) move a página ampliada, inclusive o que sobrou depois da pinça.
                 val c = down[0]
+                // Toque longo sobre texto: o arrasto aumenta a seleção.
+                if (!panning && !moved && r.selection != null && c.uptimeMillis - first.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) {
+                    selecting = true
+                    moved = true
+                    continue
+                }
+                speed.addPosition(c.uptimeMillis, c.position)
                 val step = c.position - c.previousPosition
                 travel += step
                 if (panning || travel.getDistance() > viewConfiguration.touchSlop) {
                     panning = true
                     moved = true
-                    r.pan += step
+                    r.panBy(step)
                 }
                 if (panning) c.consume()
             } else if (down.size == 1 && (down[0].position - first.position).getDistance() > viewConfiguration.touchSlop) {
                 moved = true
             }
             if (down.isEmpty()) {
+                if (panning && r.mode == ViewMode.SCROLL) speed.calculateVelocity().let { r.scrollFling?.invoke(Offset(it.x, it.y)) }
                 val up = e.changes.firstOrNull()
                 if (!moved && up != null && up.uptimeMillis - first.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
                     lastUp = up.uptimeMillis
@@ -239,7 +254,14 @@ private fun Modifier.zoomGestures(r: ReaderState) = pointerInput(r) {
             if (e.keyboardModifiers.isCtrlPressed) {
                 r.zoomBy(if (dy < 0) 1.15f else 1 / 1.15f, c.position - center)
                 c.consume()
-            } else if (r.mode != ViewMode.SCROLL) {
+            } else if (r.mode == ViewMode.SCROLL) {
+                // Shift + roda (ou roda horizontal) anda para os lados.
+                val dx = if (e.keyboardModifiers.isShiftPressed && c.scrollDelta.x == 0f) dy else c.scrollDelta.x
+                if (r.zoom > 1.01f && dx != 0f) {
+                    r.panBy(Offset(-dx * 70f, 0f))
+                    c.consume()
+                }
+            } else {
                 c.consume()
                 if (r.zoom > 1.01f && !r.atEdge(dy > 0)) {
                     r.pan -= Offset(c.scrollDelta.x, dy) * 70f
@@ -309,23 +331,67 @@ private fun Scrolling(r: ReaderState, w: Float, h: Float) {
     val max = with(d) { (if (r.reflow) 820.dp else if (r.comic) 860.dp else 980.dp).toPx() }
     val pad = with(d) { 12.dp.toPx() }
     val base = if (r.reflow) minOf(w, max) else minOf(w - 2 * pad, max) * r.zoom
-    val hs = rememberScrollState()
+    // A largura rolável acompanha o zoom; a posição lateral é nossa, para mover em diagonal e ampliar no ponto tocado.
+    val content = maxOf(w, base + 2 * pad)
+    val x = r.scrollX.coerceIn(0f, content - w)
+    if (x != r.scrollX) SideEffect { r.scrollX = x }
+    // As barras ficam por cima: sobra espaço no começo e no fim para nada ficar escondido atrás delas.
+    val edge = with(d) { (if (r.comic || r.reflow) 0.dp else 12.dp).toPx() }
+    val before = edge + if (r.reflow || r.editing) 0f else r.topBar.toFloat()
+    val after = edge + if (r.reflow || r.editing) 0f else r.bottomBar.toFloat()
+    val scope = rememberCoroutineScope()
+    val decay = rememberSplineBasedDecay<Offset>()
     key(r.layoutVersion) {
         val list = rememberLazyListState(r.page)
         LaunchedEffect(list) {
             snapshotFlow {
                 val info = list.layoutInfo
                 // A página que ocupa o meio da tela.
-                val mid = info.viewportEndOffset / 2
+                val mid = info.viewportStartOffset + info.viewportSize.height / 2
                 info.visibleItemsInfo.firstOrNull { it.offset <= mid && it.offset + it.size > mid }?.index ?: list.firstVisibleItemIndex
             }.collect { r.onPage(it) }
         }
         LaunchedEffect(list) { r.jumps.collectLatest { list.scrollToItem(it) } }
-        Box(Modifier.fillMaxSize().horizontalScroll(hs, enabled = base > w)) {
+        val fit = if (r.reflow) base else base / r.zoom
+        DisposableEffect(list, w, h, fit) {
+            fun widthAt(z: Float) = if (r.reflow) fit else fit * z
+            fun contentAt(z: Float) = maxOf(w, widthAt(z) + 2 * pad)
+            fun move(by: Offset) {
+                r.scrollX = (r.scrollX - by.x).coerceIn(0f, contentAt(r.zoom) - w)
+                list.dispatchRawDelta(-by.y)
+            }
+            var fling: Job? = null
+            r.scrollPan = ::move
+            r.scrollFling = { v ->
+                fling?.cancel()
+                if (v.getDistance() > 50f) fling = scope.launch {
+                    var last = Offset.Zero
+                    AnimationState(Offset.VectorConverter, Offset.Zero, v).animateDecay(decay) { move(value - last); last = value }
+                }
+            }
+            r.scrollZoom = { z, center ->
+                // O ponto entre os dedos continua no mesmo lugar da tela.
+                val cx = w / 2 + center.x
+                val old = widthAt(r.zoom)
+                val new = widthAt(z)
+                val at = (cx + r.scrollX - (contentAt(r.zoom) - old) / 2) / old
+                r.scrollX = (at * new + (contentAt(z) - new) / 2 - cx).coerceIn(0f, contentAt(z) - w)
+                val info = list.layoutInfo
+                val cy = h / 2 + center.y + info.viewportStartOffset
+                (info.visibleItemsInfo.lastOrNull { it.offset <= cy } ?: info.visibleItemsInfo.firstOrNull())?.let { i ->
+                    val size = new / r.size(i.index).ratio
+                    list.requestScrollToItem(i.index, ((cy - i.offset) / i.size * size - cy).roundToInt())
+                }
+            }
+            onDispose { fling?.cancel(); r.scrollPan = null; r.scrollFling = null; r.scrollZoom = null }
+        }
+        Box(Modifier.fillMaxSize()) {
             LazyColumn(
-                Modifier.width(with(d) { maxOf(w, base + 2 * pad).toDp() }).fillMaxHeight(), state = list, horizontalAlignment = Alignment.CenterHorizontally,
+                Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { androidx.compose.ui.unit.IntOffset(-x.roundToInt(), 0) }
+                    .width(with(d) { content.toDp() }).fillMaxHeight(),
+                state = list, horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (r.comic || r.reflow) 0.dp else 10.dp),
-                contentPadding = PaddingValues(vertical = if (r.comic || r.reflow) 0.dp else 12.dp),
+                contentPadding = with(d) { PaddingValues(top = before.toDp(), bottom = after.toDp()) },
             ) {
                 items(r.pageCount, key = { it }) { p ->
                     val ph = if (r.reflow) h else base / r.size(p).ratio
@@ -443,13 +509,15 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float) {
                 if (down.isConsumed) return@awaitEachGesture
                 val tool = if (r.editing) r.tool else EditTool.READ
                 val start = down.position
-                val dragging = tool.drags || tool == EditTool.MOVE || (tool == EditTool.READ && !touch && !r.comic && r.zoom <= 1.01f) || (tool == EditTool.READ && !touch && !r.comic && r.mode == ViewMode.SCROLL)
                 if (tool == EditTool.MOVE) {
                     // Agarra o que estiver sob o dedo antes de arrastar.
                     val v = u(start)
                     val hit = r.notes[p].orEmpty().lastOrNull { it.movable && it.box.grow(6f).contains(v.x, v.y) }
                     if (hit != null && r.picked?.second?.index != hit.index) r.picked = p to hit
+                    r.grabbing = hit != null
                 }
+                // Ampliada, a página se move com o mouse; o texto é selecionado segurando o botão antes de arrastar.
+                val dragging = (tool.drags && tool != EditTool.MOVE) || (tool == EditTool.MOVE && r.grabbing) || (tool == EditTool.READ && !touch && !r.comic && r.zoom <= 1.01f)
                 if (dragging) {
                     val pts = arrayListOf(start)
                     var moved = false

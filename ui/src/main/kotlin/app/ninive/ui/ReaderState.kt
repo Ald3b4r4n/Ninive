@@ -132,6 +132,19 @@ class ReaderState(val app: AppState, book: Book) {
         private set
     var zoom by mutableFloatStateOf(1f)
     var pan by mutableStateOf(Offset.Zero)
+
+    /** Rolagem contínua ampliada: a tela de rolagem registra aqui como ampliar, mover e deslizar. */
+    var scrollX by mutableFloatStateOf(0f)
+    var scrollZoom: ((zoom: Float, center: Offset) -> Unit)? = null
+    var scrollPan: ((Offset) -> Unit)? = null
+    var scrollFling: ((Offset) -> Unit)? = null
+
+    /** Ferramenta de mover: há uma anotação sob o dedo (senão, arrastar move a página). */
+    var grabbing = false
+
+    /** Arrastar com um dedo (ou o mouse) move a página ampliada, em vez de desenhar ou marcar. */
+    val dragsPage get() = zoom > 1.01f && (!editing || !(tool.drags || (tool == EditTool.MOVE && grabbing)))
+    fun panBy(d: Offset) { if (mode == ViewMode.SCROLL) scrollPan?.invoke(d) else pan += d }
     var bars by mutableStateOf(true)
 
     /** Página ampliada encostada no alto / no pé da tela. */
@@ -400,7 +413,7 @@ class ReaderState(val app: AppState, book: Book) {
     fun doubleTap(at: Offset) {
         doubleTaps++
         when {
-            mode == ViewMode.SCROLL -> zoom = if (abs(zoom - 1f) > 0.01f) 1f else 2f
+            mode == ViewMode.SCROLL -> zoomBy(if (abs(zoom - 1f) > 0.01f) 1f / zoom else 2f, at)
             zoom > 1.01f -> { zoom = 1f; pan = Offset.Zero }
             else -> zoomBy(2.5f, at)
         }
@@ -408,7 +421,11 @@ class ReaderState(val app: AppState, book: Book) {
 
     fun zoomBy(f: Float, center: Offset = Offset.Zero) {
         val z = (zoom * f).coerceIn(if (mode == ViewMode.SCROLL) 0.4f else 1f, 8f)
-        if (mode != ViewMode.SCROLL) pan = if (z == 1f) Offset.Zero else (pan - center) * (z / zoom) + center
+        if (mode == ViewMode.SCROLL) {
+            // Texto refluído em rolagem não amplia: o tamanho da letra faz esse papel.
+            if (reflow) return
+            scrollZoom?.invoke(z, center)
+        } else pan = if (z == 1f) Offset.Zero else (pan - center) * (z / zoom) + center
         zoom = z
     }
 
