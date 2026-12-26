@@ -98,6 +98,56 @@ object ComicCameraMath {
     }
 
     /**
+     * Combina a câmera base do quadro focado com zoom extra ([extraZoom] >= 1f) e deslocamento ([panX], [panY])
+     * dentro do quadro, mantendo a mesma representação [CameraTransform] (pivot no centro da viewport)
+     * para que [screenToNormalized] e [normalizedToScreen] continuem exatos.
+     */
+    fun applyPanelExtraZoom(
+        baseCam: CameraTransform,
+        extraZoom: Float,
+        panX: Float,
+        panY: Float,
+        viewportH: Float,
+        topInset: Float = 0f,
+        bottomInset: Float = 0f,
+    ): CameraTransform {
+        val z = extraZoom.coerceIn(1f, 5f)
+        if (z <= 1.001f && abs(panX) < 0.5f && abs(panY) < 0.5f) return baseCam
+        val safeH = (viewportH - topInset - bottomInset).coerceAtLeast(viewportH * 0.45f)
+        val anchorY = topInset + safeH / 2f
+        val pivotY = viewportH / 2f
+        val dy = pivotY - anchorY
+        return CameraTransform(
+            scale = baseCam.scale * z,
+            offsetX = baseCam.offsetX * z + panX,
+            offsetY = (baseCam.offsetY + dy) * z - dy + panY,
+        )
+    }
+
+    /** Limita o deslocamento [panX]/[panY] dentro de um quadro ampliado para não perder o quadro fora da tela. */
+    fun clampPanelPan(
+        panel: NormalizedRect,
+        imageRect: ScreenRect,
+        baseCam: CameraTransform,
+        extraZoom: Float,
+        panX: Float,
+        panY: Float,
+        viewportW: Float,
+        viewportH: Float,
+        topInset: Float = 0f,
+        bottomInset: Float = 0f,
+    ): Pair<Float, Float> {
+        val z = extraZoom.coerceIn(1f, 5f)
+        if (z <= 1.001f) return 0f to 0f
+        val safeH = (viewportH - topInset - bottomInset).coerceAtLeast(viewportH * 0.45f)
+        val scaledW = panel.width * imageRect.width * baseCam.scale * z
+        val scaledH = panel.height * imageRect.height * baseCam.scale * z
+        val maxX = maxOf(0f, (scaledW - viewportW * 0.92f) / 2f)
+        val maxY = maxOf(0f, (scaledH - safeH * 0.92f) / 2f)
+        return panX.coerceIn(-maxX, maxX) to panY.coerceIn(-maxY, maxY)
+    }
+
+    /**
      * Calcula o recorte em pixels absolutos da imagem original com margem de segurança (~4%)
      * para não cortar a borda nem a ponta do rabicho do balão.
      */

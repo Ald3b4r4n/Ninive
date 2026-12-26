@@ -127,6 +127,21 @@ fun main(args: Array<String>) {
             checkComic("Toque no quadro 1 entra em PanelFocus(0, 0)", s.ui { r.focus == ReaderFocusState.PanelFocus(0, 0) }, "focus=${r.focus}, cam=${r.currentCamera}")
             s.shot(File(out, "02-quadro-1-foco.png"))
 
+            // 1b) Zoom por pinça e arraste dentro do quadro em foco
+            val mid = Offset(s.w / 2f, s.h / 2f)
+            s.pinch(mid, 240f, 480f, Offset.Zero)
+            s.settle(10, 30)
+            val zAfterPinch = s.ui { r.panelZoom }
+            checkComic("Pinça dentro do quadro amplia (panelZoom > 1.5)", zAfterPinch > 1.5f, "panelZoom=$zAfterPinch")
+            s.drag(mid + Offset(120f, 0f), mid - Offset(120f, 0f), touch = true)
+            s.settle(8, 30)
+            val panAfterDrag = s.ui { r.panelPan }
+            checkComic("Com zoom no quadro, arrastar move sem trocar de quadro", s.ui { r.focus == ReaderFocusState.PanelFocus(0, 0) } && panAfterDrag.x < -20f, "focus=${r.focus}, pan=$panAfterDrag")
+            s.shot(File(out, "02b-quadro-1-zoom.png"))
+            s.ui { r.resetPanelZoom() }
+            s.settle(10, 30)
+            checkComic("Reset de zoom volta panelZoom para 1.0", s.ui { r.panelZoom == 1f }, "panelZoom=${r.panelZoom}")
+
             // 2) Toque no balão dentro do quadro 1 -> BalloonOverlay com returnState = PanelFocus(0, 0)
             val b0 = layout.panels[0].balloons.firstOrNull()
             checkComic("Quadro 1 possui balão detectado", b0 != null, "balloons=${layout.panels[0].balloons.size}")
@@ -149,9 +164,11 @@ fun main(args: Array<String>) {
 
             // 3) Avança sequencialmente 1 -> 2 -> 3
             s.click(s.w * 0.90f, s.h * 0.50f)
+            Thread.sleep(260)
             s.settle(16, 30)
             checkComic("Toque na lateral direita avança para quadro 2", s.ui { r.focus == ReaderFocusState.PanelFocus(0, 1) }, "focus=${r.focus}")
             s.click(s.w * 0.90f, s.h * 0.50f)
+            Thread.sleep(260)
             s.settle(16, 30)
             checkComic("Toque na lateral direita avança para quadro 3", s.ui { r.focus == ReaderFocusState.PanelFocus(0, 2) }, "focus=${r.focus}")
             s.shot(File(out, "04-quadro-3-foco.png"))
@@ -165,6 +182,7 @@ fun main(args: Array<String>) {
                 )
             }
             s.click(belowBalloonScreen.centerX, belowBalloonScreen.centerY)
+            Thread.sleep(260)
             s.settle(16, 30)
             checkComic("Toque no centro (fora do balão) recolhe para FullPage", s.ui { r.focus == ReaderFocusState.FullPage }, "focus=${r.focus}")
 

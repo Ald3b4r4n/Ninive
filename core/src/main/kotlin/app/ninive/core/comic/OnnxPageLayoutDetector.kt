@@ -111,7 +111,7 @@ data class YoloConfig(
     val balloonClassId: Int = 1,
     val textBlockClassId: Int? = null,
     val panelThreshold: Float = 0.40f,
-    val balloonThreshold: Float = 0.38f,
+    val balloonThreshold: Float = 0.30f,
     val iouThreshold: Float = 0.45f,
     val maskChannels: Int = 0,
 )
@@ -259,7 +259,7 @@ class OnnxPageLayoutDetector(
 ) : PageLayoutDetector {
 
     override val tag: String
-        get() = if (runner?.isModelAvailable == true) "${runner.modelTag}+${fallback.tag}" else fallback.tag
+        get() = if (runner?.isModelAvailable == true) "${runner.modelTag}+${fallback.tag}-r2" else fallback.tag
 
     override suspend fun detect(
         pixels: PagePixels,
@@ -292,15 +292,13 @@ class OnnxPageLayoutDetector(
                 layout.panels.map { it.bounds }
             }
             val onnxBalloons = layout.allBalloons().map { it.bounds to it.polygon }
-            val finalBalloons = if (onnxBalloons.isEmpty()) {
-                fallback.detect(pixels, pageHash, direction).allBalloons().map { it.bounds to it.polygon }
-            } else {
-                onnxBalloons
-            }
+            // Complementa com legendas retangulares/balões pequenos de borda nítida que o modelo 640x640 possa ter pulado.
+            val supplements = fallback.detectStrictBalloons(pixels)
+            val mergedBalloons = mergeBalloons(onnxBalloons, supplements)
             return ReadingOrderSorter.assembleLayout(
                 pageHash = pageHash,
                 rawPanels = finalPanels,
-                rawBalloons = finalBalloons,
+                rawBalloons = mergedBalloons,
                 direction = direction,
                 detectorTag = tag,
             )
@@ -313,12 +311,73 @@ class OnnxPageLayoutDetector(
             ReadingOrderSorter.assembleLayout(
                 pageHash = pageHash,
                 rawPanels = heuristic.panels.map { it.bounds },
-                rawBalloons = onnxBalloons,
+                rawBalloons = mergeBalloons(onnxBalloons, heuristic.allBalloons().map { it.bounds to it.polygon }),
                 direction = direction,
                 detectorTag = tag,
             )
         } else {
             heuristic
         }
+    }
+
+    /**
+     * Passada em alta resolução diretamente sobre o recorte do quadro focado:
+     * recupera balões e legendas pequenos que ficavam minúsculos na página inteira 640x640.
+     */
+    override suspend fun detectBalloonsInPanel(
+        panelPixels: PagePixels,
+        panelBounds: NormalizedRect,
+    ): List<Pair<NormalizedRect, List<Pair<Float, Float>>?>> {
+        val localBalloons = ArrayList<Pair<NormalizedRect, List<Pair<Float, Float>>?>>()
+        val activeRunner = runner?.takeIf { it.isModelAvailable }
+        if (activeRunner != null) {
+            val (nchw, letterbox) = LetterboxTransform.preprocessToNchw(panelPixels, config.inputSize)
+            val output = runCatching { activeRunner.run(nchw, config.inputSize) }.getOrNull()
+            if (output != null) {
+                val cropConfig = config.copy(balloonThreshold = minOf(config.balloonThreshold, 0.25f))
+                val dets = YoloPostProcessor.decode(output, letterbox, cropConfig)
+                for (d in dets) {
+                    if (d.classId == config.balloonClassId || (config.textBlockClassId != null && d.classId == config.textBlockClassId)) {
+                        // Descarta caixa degenerada quase do tamanho do quadro inteiro (falso positivo de recorte).
+                        if (d.bounds.area <= 0.72f) {
+                            localBalloons += d.bounds to HeuristicPageLayoutDetector.refineBalloonPolygon(panelPixels, d.bounds)
+                        }
+                    }
+                }
+            }
+        }
+        val strict = fallback.detectStrictBalloons(panelPixels)
+        val merged = mergeBalloons(localBalloons, strict)
+        return merged.map { (r, poly) ->
+            val mappedRect = NormalizedRect(
+                left = panelBounds.left + r.left * panelBounds.width,
+                top = panelBounds.top + r.top * panelBounds.height,
+                right = panelBounds.left + r.right * panelBounds.width,
+                bottom = panelBounds.top + r.bottom * panelBounds.height,
+            ).clamped()
+            val mappedPoly = poly?.map { (x, y) ->
+                (panelBounds.left + x * panelBounds.width).coerceIn(0f, 1f) to
+                    (panelBounds.top + y * panelBounds.height).coerceIn(0f, 1f)
+            }
+            mappedRect to mappedPoly
+        }
+    }
+
+    private fun mergeBalloons(
+        primary: List<Pair<NormalizedRect, List<Pair<Float, Float>>?>>,
+        extra: List<Pair<NormalizedRect, List<Pair<Float, Float>>?>>,
+    ): List<Pair<NormalizedRect, List<Pair<Float, Float>>?>> {
+        if (extra.isEmpty()) return primary
+        val out = ArrayList(primary)
+        for (cand in extra) {
+            val r = cand.first
+            val overlaps = out.any { (ex, _) ->
+                ex.iou(r) > 0.22f ||
+                    (r.area > 0f && r.intersectionArea(ex) / r.area > 0.55f) ||
+                    (ex.area > 0f && ex.intersectionArea(r) / ex.area > 0.55f)
+            }
+            if (!overlaps) out += cand
+        }
+        return out
     }
 }

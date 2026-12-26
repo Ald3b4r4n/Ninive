@@ -30,6 +30,7 @@ import app.ninive.core.comic.PageLayout
 import app.ninive.core.comic.PageLayoutCache
 import app.ninive.core.comic.ReaderFocusState
 import app.ninive.core.comic.ReadingDirection
+import app.ninive.core.comic.ReadingOrderSorter
 import app.ninive.core.comic.ScreenRect
 import app.ninive.core.docs.ComicDoc
 import app.ninive.core.docs.FormField
@@ -150,14 +151,24 @@ class ReaderState(val app: AppState, book: Book) {
 
     val comicLayouts = mutableStateMapOf<Int, PageLayout>()
     private val layoutCache = PageLayoutCache(app.engine.layoutCacheDir)
+    private val refinedPanels = HashSet<String>()
     private var prefetchJob: Job? = null
+    private var panelRefineJob: Job? = null
     private var balloonLoadJob: Job? = null
     private var steppingCrossPage = false
 
     /** Retângulo base (escala 1.0) de cada página visível dentro da viewport do leitor. */
     val pageBaseRects = mutableMapOf<Int, ScreenRect>()
     var readerViewport by mutableStateOf(0f to 0f)
+    var panelHudInsets by mutableStateOf(0f to 0f)
+    var currentBaseCamera by mutableStateOf(CameraTransform.Identity)
     var currentCamera by mutableStateOf(CameraTransform.Identity)
+
+    /** Zoom e arraste livres dentro de um quadro em foco (pinça, toque duplo ou Ctrl+roda). */
+    var panelZoom by mutableFloatStateOf(1f)
+    var panelPan by mutableStateOf(Offset.Zero)
+    var panelGestureActive by mutableStateOf(false)
+    var panelDoubleTaps = 0
 
     /** Recorte HD e posição inicial de tela do balão atualmente ampliado (animação Hero). */
     var balloonImage by mutableStateOf<ImageBitmap?>(null)
@@ -442,6 +453,7 @@ class ReaderState(val app: AppState, book: Book) {
         rightToLeft = !rightToLeft
         if (focus != ReaderFocusState.FullPage) exitFocus()
         comicLayouts.clear()
+        refinedPanels.clear()
         layoutVersion++
         app.library.update(book.id) { it.copy(rightToLeft = rightToLeft) }
         if (comicGuidedAvailable && settings.comicFocus != ComicFocusMode.OFF) prefetchComicLayouts(page)
@@ -496,6 +508,121 @@ class ReaderState(val app: AppState, book: Book) {
         return layout
     }
 
+    fun resetPanelZoom() {
+        panelGestureActive = false
+        panelZoom = 1f
+        panelPan = Offset.Zero
+    }
+
+    /** Amplia ou reduz dentro do quadro atualmente focado, ancorado no ponto [anchorOffset] (relativo ao centro útil). */
+    fun panelZoomBy(factor: Float, anchorOffset: Offset = Offset.Zero) {
+        if (activePanelFocus == null) return
+        val old = panelZoom
+        val next = (old * factor).coerceIn(1f, 4.5f)
+        if (next <= 1.01f) {
+            panelZoom = 1f
+            panelPan = Offset.Zero
+        } else {
+            val rawPan = (panelPan - anchorOffset) * (next / old) + anchorOffset
+            panelZoom = next
+            panelPan = clampCurrentPanelPan(next, rawPan)
+        }
+    }
+
+    fun panelPanBy(delta: Offset) {
+        if (panelZoom <= 1.01f) return
+        panelPan = clampCurrentPanelPan(panelZoom, panelPan + delta)
+    }
+
+    fun panelDoubleTap(anchorOffset: Offset) {
+        panelDoubleTaps++
+        panelGestureActive = false
+        if (panelZoom > 1.05f) {
+            resetPanelZoom()
+        } else {
+            panelZoomBy(2.3f, anchorOffset)
+        }
+    }
+
+    private fun clampCurrentPanelPan(z: Float, raw: Offset): Offset {
+        val pf = activePanelFocus ?: return Offset.Zero
+        val panel = comicLayouts[pf.page]?.panels?.getOrNull(pf.panelIndex) ?: return raw
+        val vw = readerViewport.first
+        val vh = readerViewport.second
+        if (vw <= 1f || vh <= 1f) return raw
+        if (mode == ViewMode.SCROLL) {
+            val maxX = maxOf(0f, vw * (z - 1f) * 0.5f)
+            val maxY = maxOf(0f, (vh - panelHudInsets.first - panelHudInsets.second) * (z - 1f) * 0.5f)
+            return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+        }
+        val baseRect = pageBaseRects[pf.page] ?: return raw
+        val (cx, cy) = ComicCameraMath.clampPanelPan(
+            panel = panel.bounds,
+            imageRect = baseRect,
+            baseCam = currentBaseCamera,
+            extraZoom = z,
+            panX = raw.x,
+            panY = raw.y,
+            viewportW = vw,
+            viewportH = vh,
+            topInset = panelHudInsets.first,
+            bottomInset = panelHudInsets.second,
+        )
+        return Offset(cx, cy)
+    }
+
+    /**
+     * Segunda passada em alta resolução sobre o quadro focado para detectar legendas e balões pequenos
+     * que ficavam distantes demais na imagem reduzida da página inteira.
+     */
+    private fun refinePanelBalloons(p: Int, panelIndex: Int) {
+        if (!comicGuidedAvailable || disposed) return
+        val layout = comicLayouts[p] ?: return
+        val panel = layout.panels.getOrNull(panelIndex) ?: return
+        val key = "$p/${panel.id}/${layout.pageHash}"
+        if (!refinedPanels.add(key)) return
+
+        panelRefineJob?.cancel()
+        panelRefineJob = scope.launch(Dispatchers.Default) {
+            val px = use { d -> (d as? ComicDoc)?.decodeRegion(p, panel.bounds, maxDim = 840, padding = 0.01f) }
+                ?: return@launch
+            val extra = runCatching { app.platform.comicLayoutDetector.detectBalloonsInPanel(px, panel.bounds) }
+                .getOrNull().orEmpty()
+            if (extra.isEmpty()) return@launch
+
+            val existing = layout.allBalloons().map { it.bounds to it.polygon }
+            val merged = ArrayList(existing)
+            var added = 0
+            for (cand in extra) {
+                val r = cand.first
+                val overlaps = merged.any { (ex, _) ->
+                    ex.iou(r) > 0.22f ||
+                        (r.area > 0f && r.intersectionArea(ex) / r.area > 0.55f) ||
+                        (ex.area > 0f && ex.intersectionArea(r) / ex.area > 0.55f)
+                }
+                if (!overlaps) {
+                    merged += cand
+                    added++
+                }
+            }
+            if (added == 0) return@launch
+
+            val updated = ReadingOrderSorter.assembleLayout(
+                pageHash = layout.pageHash,
+                rawPanels = layout.panels.map { it.bounds },
+                rawBalloons = merged,
+                direction = readingDirection,
+                detectorTag = layout.detectorTag,
+            )
+            withContext(Dispatchers.IO) { layoutCache.put(updated, readingDirection) }
+            withContext(Dispatchers.Main) {
+                if (comicLayouts[p]?.pageHash == layout.pageHash) {
+                    comicLayouts[p] = updated
+                }
+            }
+        }
+    }
+
     fun enterPanelFocus(p: Int, panelIndex: Int) {
         if (!comicGuidedAvailable || p !in 0 until pageCount) return
         val layout = comicLayouts[p] ?: return
@@ -504,8 +631,10 @@ class ReaderState(val app: AppState, book: Book) {
         app.platform.stopSpeaking()
         zoom = 1f
         pan = Offset.Zero
+        resetPanelZoom()
         bars = false
         focus = ReaderFocusState.PanelFocus(p, idx)
+        refinePanelBalloons(p, idx)
     }
 
     fun startGuidedReading() {
@@ -564,7 +693,9 @@ class ReaderState(val app: AppState, book: Book) {
         val nextIdx = pf.panelIndex + if (forward) 1 else -1
         if (layout != null && nextIdx in layout.panels.indices) {
             app.platform.stopSpeaking()
+            resetPanelZoom()
             focus = ReaderFocusState.PanelFocus(pf.page, nextIdx)
+            refinePanelBalloons(pf.page, nextIdx)
             return
         }
         val targetPage = pf.page + if (forward) 1 else -1
@@ -579,7 +710,9 @@ class ReaderState(val app: AppState, book: Book) {
                 val targetLayout = requireComicLayout(targetPage)
                 if (targetLayout != null && targetLayout.hasGuidedPanels) {
                     val idx = if (forward) 0 else targetLayout.panels.lastIndex
+                    resetPanelZoom()
                     focus = ReaderFocusState.PanelFocus(targetPage, idx)
+                    refinePanelBalloons(targetPage, idx)
                 } else {
                     exitFocus()
                 }
@@ -625,7 +758,9 @@ class ReaderState(val app: AppState, book: Book) {
 
     fun exitFocus() {
         app.platform.stopSpeaking()
+        panelRefineJob?.cancel()
         balloonLoadJob?.cancel()
+        resetPanelZoom()
         focus = ReaderFocusState.FullPage
         balloonImage = null
         balloonOriginScreen = null
@@ -879,6 +1014,7 @@ class ReaderState(val app: AppState, book: Book) {
         when {
             ask != null -> ask = null
             focus is ReaderFocusState.BalloonOverlay -> exitBalloon()
+            focus is ReaderFocusState.PanelFocus && panelZoom > 1.05f -> resetPanelZoom()
             focus is ReaderFocusState.PanelFocus -> exitFocus()
             picked != null -> picked = null
             selection != null -> selection = null

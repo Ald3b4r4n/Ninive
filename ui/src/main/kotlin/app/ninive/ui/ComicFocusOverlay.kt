@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -31,6 +33,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -44,9 +47,11 @@ import app.ninive.core.comic.ReaderFocusState
 import app.ninive.core.comic.ScreenRect
 import app.ninive.core.docs.ComicDoc
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -123,33 +128,68 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                     Image(
                         bmp,
                         null,
-                        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 72.dp).clip(RoundedCornerShape(10.dp)),
+                        Modifier.fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 72.dp)
+                            .graphicsLayer {
+                                scaleX = r.panelZoom
+                                scaleY = r.panelZoom
+                                translationX = r.panelPan.x
+                                translationY = r.panelPan.y
+                            }
+                            .clip(RoundedCornerShape(10.dp)),
                         contentScale = ContentScale.Fit,
                     )
                 }
             }
         }
 
-        // Gestos dentro do quadro em foco: toque no balão amplia, deslize/laterais trocam quadro, centro ou pinça recolhem.
+        // Gestos dentro do quadro em foco:
+        // - Pinça para abrir ou toque duplo: dá zoom livre dentro do quadro (até 4,5x).
+        // - Com zoom > 1x: arrastar com 1 dedo (ou mouse) move pelo quadro em qualquer direção.
+        // - Sem zoom (1x): deslize/laterais trocam quadro, pinça para fechar ou toque no centro saem.
+        // - Toque em um balão/legenda (com ou sem zoom): amplia o balão em alta resolução.
         Box(
             Modifier.fillMaxSize().pointerInput(pf.page, pf.panelIndex, r.rightToLeft, r.mode) {
+                var lastUpTime = 0L
+                var lastUpPos = Offset.Zero
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val touch = down.type == PointerType.Touch
                     val start = down.position
                     val rightButton = currentEvent.buttons.isSecondaryPressed
+                    val vw = r.readerViewport.first.takeIf { it > 0f } ?: size.width.toFloat()
+                    val vh = r.readerViewport.second.takeIf { it > 0f } ?: size.height.toFloat()
+                    val safeH = (vh - r.panelHudInsets.first - r.panelHudInsets.second).coerceAtLeast(vh * 0.45f)
+                    val anchorCenter = Offset(vw / 2f, r.panelHudInsets.first + safeH / 2f)
+
+                    // Toque duplo: amplia no ponto tocado dentro do quadro ou volta a 1x.
+                    if (!rightButton && down.uptimeMillis - lastUpTime < viewConfiguration.doubleTapTimeoutMillis &&
+                        (start - lastUpPos).getDistance() < 48.dp.toPx()
+                    ) {
+                        lastUpTime = 0L
+                        down.consume()
+                        dismissTip()
+                        r.panelDoubleTap(start - anchorCenter)
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            e.changes.forEach { it.consume() }
+                            if (e.changes.none { it.pressed }) return@awaitEachGesture
+                        }
+                    }
+
                     var totalDx = 0f
                     var totalDy = 0f
-                    var swiped = false
+                    var moved = false
+                    var panning = false
+                    var pinched = false
                     var pinchedOut = false
                     var cumZoom = 1f
                     var longTriggered = false
+                    val startedZoomed = r.panelZoom > 1.03f
 
                     fun openBalloonAt(screenPos: Offset, generous: Boolean): Boolean {
                         val lay = r.comicLayouts[pf.page] ?: return false
                         val curPanel = lay.panels.getOrNull(pf.panelIndex) ?: return false
-                        val vw = r.readerViewport.first.takeIf { it > 0f } ?: size.width.toFloat()
-                        val vh = r.readerViewport.second.takeIf { it > 0f } ?: size.height.toFloat()
                         val norm: Pair<Float, Float>
                         val originOf: (app.ninive.core.comic.NormalizedRect) -> ScreenRect
                         if (r.mode == ViewMode.SCROLL) {
@@ -165,24 +205,33 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                                 drawH = availH
                                 drawW = drawH * panelAspect
                             }
+                            val cardCx = vw / 2f
+                            val cardCy = vh / 2f
+                            val unzoomX = (screenPos.x - r.panelPan.x - cardCx) / r.panelZoom + cardCx
+                            val unzoomY = (screenPos.y - r.panelPan.y - cardCy) / r.panelZoom + cardCy
                             val cardL = (vw - drawW) / 2f
                             val cardT = (vh - drawH) / 2f
-                            val u = ((screenPos.x - cardL) / drawW).coerceIn(0f, 1f)
-                            val v = ((screenPos.y - cardT) / drawH).coerceIn(0f, 1f)
+                            val u = ((unzoomX - cardL) / drawW).coerceIn(0f, 1f)
+                            val v = ((unzoomY - cardT) / drawH).coerceIn(0f, 1f)
                             norm = (curPanel.bounds.left + u * curPanel.bounds.width) to (curPanel.bounds.top + v * curPanel.bounds.height)
                             originOf = { b ->
                                 val bl = cardL + ((b.left - curPanel.bounds.left) / curPanel.bounds.width.coerceAtLeast(0.001f)) * drawW
                                 val bt = cardT + ((b.top - curPanel.bounds.top) / curPanel.bounds.height.coerceAtLeast(0.001f)) * drawH
                                 val br = cardL + ((b.right - curPanel.bounds.left) / curPanel.bounds.width.coerceAtLeast(0.001f)) * drawW
                                 val bb = cardT + ((b.bottom - curPanel.bounds.top) / curPanel.bounds.height.coerceAtLeast(0.001f)) * drawH
-                                ScreenRect(bl, bt, br, bb)
+                                ScreenRect(
+                                    cardCx + (bl - cardCx) * r.panelZoom + r.panelPan.x,
+                                    cardCy + (bt - cardCy) * r.panelZoom + r.panelPan.y,
+                                    cardCx + (br - cardCx) * r.panelZoom + r.panelPan.x,
+                                    cardCy + (bb - cardCy) * r.panelZoom + r.panelPan.y,
+                                )
                             }
                         } else {
                             val base = r.pageBaseRects[pf.page] ?: return false
                             norm = ComicCameraMath.screenToNormalized(screenPos.x, screenPos.y, base, vw, vh, r.currentCamera) ?: return false
                             originOf = { b -> ComicCameraMath.normalizedToScreen(b, base, vw, vh, r.currentCamera) }
                         }
-                        val tol = if (generous) 0.030f else if (touch) 0.015f else 0.010f
+                        val tol = if (generous) 0.032f else if (touch) 0.018f else 0.012f
                         val hit = ComicCameraMath.hitTestBalloon(curPanel.balloons, norm.first, norm.second, tol, tol)
                             ?: (if (generous) ComicCameraMath.hitTestBalloon(lay.allBalloons(), norm.first, norm.second, tol, tol) else null)
                             ?: return false
@@ -201,7 +250,7 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                     }
 
                     while (true) {
-                        val e = withTimeoutOrNull(if (!swiped && totalDx == 0f && totalDy == 0f) viewConfiguration.longPressTimeoutMillis else 60_000L) {
+                        val e = withTimeoutOrNull(if (!moved && !pinched && totalDx == 0f && totalDy == 0f) viewConfiguration.longPressTimeoutMillis else 60_000L) {
                             awaitPointerEvent()
                         }
                         if (e == null) {
@@ -210,9 +259,21 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                         }
                         val pressed = e.changes.filter { it.pressed }
                         if (pressed.size >= 2) {
-                            cumZoom *= e.calculateZoom()
+                            pinched = true
+                            moved = true
+                            r.panelGestureActive = true
+                            val zf = e.calculateZoom()
+                            val panStep = e.calculatePan()
+                            val centroid = e.calculateCentroid(useCurrent = true)
+                            cumZoom *= zf
                             e.changes.forEach { it.consume() }
-                            if (cumZoom < 0.84f && !pinchedOut) {
+                            if (r.panelZoom > 1.02f || zf > 1.0f) {
+                                dismissTip()
+                                r.panelZoomBy(zf, centroid - anchorCenter)
+                                r.panelPanBy(panStep)
+                            }
+                            // Só sai do quadro se já começou em 1x e fechou a pinça de forma clara.
+                            if (!startedZoomed && r.panelZoom <= 1.02f && cumZoom < 0.80f && !pinchedOut) {
                                 pinchedOut = true
                                 dismissTip()
                                 r.exitFocus()
@@ -222,34 +283,63 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                             val step = c.position - c.previousPosition
                             totalDx += step.x
                             totalDy += step.y
-                            if (!swiped && abs(totalDx) > viewConfiguration.touchSlop) {
+                            if (!moved && hypot(totalDx.toDouble(), totalDy.toDouble()) > viewConfiguration.touchSlop) {
+                                moved = true
+                            }
+                            if (r.panelZoom > 1.02f && moved) {
+                                panning = true
+                                r.panelGestureActive = true
+                                dismissTip()
+                                r.panelPanBy(step)
+                                c.consume()
+                            } else if (moved) {
                                 c.consume()
                             }
                         }
                         if (pressed.isEmpty()) {
-                            if (!pinchedOut && !longTriggered) {
-                                if (abs(totalDx) > swipePx && abs(totalDx) > abs(totalDy) * 1.15f) {
-                                    swiped = true
+                            r.panelGestureActive = false
+                            val up = e.changes.firstOrNull()
+                            if (!pinched && !panning && !longTriggered) {
+                                if (!startedZoomed && abs(totalDx) > swipePx && abs(totalDx) > abs(totalDy) * 1.15f) {
+                                    lastUpTime = 0L
                                     dismissTip()
                                     val goForward = (totalDx < 0f) != r.rightToLeft
                                     r.stepPanel(goForward)
-                                } else if (abs(totalDx) <= viewConfiguration.touchSlop && abs(totalDy) <= viewConfiguration.touchSlop) {
-                                    val edgeZone = ComicCameraMath.classifyPanelTapZone(start.x, size.width.toFloat(), r.rightToLeft, 0.15f)
-                                    if (edgeZone == PanelTapZone.PREV) {
-                                        dismissTip()
-                                        r.stepPanel(false)
-                                    } else if (edgeZone == PanelTapZone.NEXT) {
-                                        dismissTip()
-                                        r.stepPanel(true)
-                                    } else if (!openBalloonAt(start, generous = false)) {
-                                        dismissTip()
-                                        when (ComicCameraMath.classifyPanelTapZone(start.x, size.width.toFloat(), r.rightToLeft, 0.20f)) {
-                                            PanelTapZone.PREV -> r.stepPanel(false)
-                                            PanelTapZone.NEXT -> r.stepPanel(true)
-                                            PanelTapZone.CENTER -> r.exitFocus()
+                                } else if (!moved) {
+                                    if (up != null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                                        lastUpTime = up.uptimeMillis
+                                        lastUpPos = up.position
+                                    } else {
+                                        lastUpTime = 0L
+                                    }
+                                    val tapsBefore = r.panelDoubleTaps
+                                    r.scope.launch {
+                                        delay(200L)
+                                        if (r.panelDoubleTaps != tapsBefore || r.focus != pf) return@launch
+                                        if (r.panelZoom > 1.03f) {
+                                            // Com zoom dentro do quadro: tocar num balão amplia o balão; tocar fora mantém o zoom.
+                                            openBalloonAt(start, generous = false)
+                                        } else {
+                                            val edgeZone = ComicCameraMath.classifyPanelTapZone(start.x, size.width.toFloat(), r.rightToLeft, 0.15f)
+                                            if (edgeZone == PanelTapZone.PREV) {
+                                                dismissTip()
+                                                r.stepPanel(false)
+                                            } else if (edgeZone == PanelTapZone.NEXT) {
+                                                dismissTip()
+                                                r.stepPanel(true)
+                                            } else if (!openBalloonAt(start, generous = false)) {
+                                                dismissTip()
+                                                when (ComicCameraMath.classifyPanelTapZone(start.x, size.width.toFloat(), r.rightToLeft, 0.20f)) {
+                                                    PanelTapZone.PREV -> r.stepPanel(false)
+                                                    PanelTapZone.NEXT -> r.stepPanel(true)
+                                                    PanelTapZone.CENTER -> r.exitFocus()
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                            } else {
+                                lastUpTime = 0L
                             }
                             break
                         }
@@ -263,11 +353,26 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                         val c = e.changes.first()
                         val dy = c.scrollDelta.y
                         c.consume()
-                        val now = System.currentTimeMillis()
-                        if (dy != 0f && now - lastPanelWheel > 240L) {
-                            lastPanelWheel = now
-                            dismissTip()
-                            r.stepPanel(dy > 0f)
+                        val vw = r.readerViewport.first.takeIf { it > 0f } ?: size.width.toFloat()
+                        val vh = r.readerViewport.second.takeIf { it > 0f } ?: size.height.toFloat()
+                        val safeH = (vh - r.panelHudInsets.first - r.panelHudInsets.second).coerceAtLeast(vh * 0.45f)
+                        val anchorCenter = Offset(vw / 2f, r.panelHudInsets.first + safeH / 2f)
+                        if (e.keyboardModifiers.isCtrlPressed) {
+                            r.panelGestureActive = false
+                            r.panelZoomBy(if (dy < 0f) 1.18f else 1f / 1.18f, c.position - anchorCenter)
+                        } else if (r.panelZoom > 1.03f) {
+                            val dx = if (e.keyboardModifiers.isShiftPressed && c.scrollDelta.x == 0f) dy else c.scrollDelta.x
+                            val panY = if (e.keyboardModifiers.isShiftPressed && c.scrollDelta.x == 0f) 0f else dy
+                            r.panelGestureActive = true
+                            r.panelPanBy(Offset(-dx * 70f, -panY * 70f))
+                            r.panelGestureActive = false
+                        } else {
+                            val now = System.currentTimeMillis()
+                            if (dy != 0f && now - lastPanelWheel > 240L) {
+                                lastPanelWheel = now
+                                dismissTip()
+                                r.stepPanel(dy > 0f)
+                            }
                         }
                     }
                 }
@@ -286,6 +391,16 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
             Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                 Text("Quadro ${pf.panelIndex + 1} de $panelTotal", style = MaterialTheme.typography.titleSmall, color = pal.ink, maxLines = 1)
                 Text("Página ${pf.page + 1} de ${r.pageCount}", style = MaterialTheme.typography.bodySmall, color = pal.soft, maxLines = 1)
+            }
+            if (r.panelZoom > 1.05f) {
+                OutlinedButton(
+                    onClick = { r.resetPanelZoom() },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.padding(end = 6.dp).hint("Voltar ao zoom do quadro", shortcut = "0"),
+                ) {
+                    Text("%.1f×".format(r.panelZoom), style = MaterialTheme.typography.labelLarge)
+                }
             }
             val firstBalloon = panel?.balloons?.firstOrNull()
             if (firstBalloon != null) {
@@ -321,9 +436,9 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
         ) {
             AnimatedVisibility(showTip, enter = fadeIn(), exit = fadeOut()) {
                 val msg = if (panel?.balloons?.isNotEmpty() == true) {
-                    "Deslize para mudar de quadro · Toque em um balão para ler maior"
+                    "Pinça ou toque duplo amplia · Toque em um balão para ler maior"
                 } else {
-                    "Deslize para mudar de quadro · Toque no centro para sair"
+                    "Pinça ou toque duplo amplia o quadro · Deslize para avançar"
                 }
                 Text(
                     msg,

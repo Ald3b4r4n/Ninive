@@ -212,6 +212,19 @@ class ComicLayoutTest {
         assertTrue(abs(back.first - panel.centerX) < 0.002f)
         assertTrue(abs(back.second - panel.centerY) < 0.002f)
 
+        // Zoom extra dentro do quadro (2.4x + arraste): screenToNormalized e normalizedToScreen continuam inversas exatas.
+        val zoomedCam = ComicCameraMath.applyPanelExtraZoom(cam, extraZoom = 2.4f, panX = 120f, panY = -80f, viewportH = 1200f, topInset = 64f, bottomInset = 78f)
+        assertEquals(cam.scale * 2.4f, zoomedCam.scale, 1e-3f)
+        val balloonRect = NormalizedRect(0.10f, 0.08f, 0.38f, 0.24f)
+        val balloonOnScreen = ComicCameraMath.normalizedToScreen(balloonRect, imageRect, 1100f, 1200f, zoomedCam)
+        val backZoomed = ComicCameraMath.screenToNormalized(balloonOnScreen.centerX, balloonOnScreen.centerY, imageRect, 1100f, 1200f, zoomedCam)
+        assertNotNull(backZoomed)
+        assertTrue(abs(backZoomed.first - balloonRect.centerX) < 0.002f)
+        assertTrue(abs(backZoomed.second - balloonRect.centerY) < 0.002f)
+        val (clampedX, clampedY) = ComicCameraMath.clampPanelPan(panel, imageRect, cam, 2.4f, 50_000f, -50_000f, 1100f, 1200f, 64f, 78f)
+        assertTrue(clampedX > 0f && clampedX < 50_000f)
+        assertTrue(clampedY < 0f && clampedY > -50_000f)
+
         // Recorte HD do balão inclui margem de 4% e respeita os limites da imagem.
         val crop = ComicCameraMath.computeBalloonCropPixels(NormalizedRect(0.01f, 0.01f, 0.40f, 0.25f), 2000, 3000, 0.04f)
         assertEquals(0, crop.x)

@@ -159,7 +159,10 @@ private fun readerKey(r: ReaderState, e: KeyEvent): Boolean {
             }
             is ReaderFocusState.PanelFocus -> {
                 when {
-                    e.key == Key.Escape -> r.exitFocus()
+                    e.key == Key.Escape -> if (r.panelZoom > 1.05f) r.resetPanelZoom() else r.exitFocus()
+                    e.key == Key.Equals || e.key == Key.Plus || e.key == Key.NumPadAdd -> r.panelZoomBy(1.3f, Offset.Zero)
+                    e.key == Key.Minus || e.key == Key.NumPadSubtract -> r.panelZoomBy(1f / 1.3f, Offset.Zero)
+                    e.key == Key.Zero || e.key == Key.NumPad0 -> r.resetPanelZoom()
                     e.key == fwd || e.key == Key.PageDown || e.key == Key.Spacebar || e.key == Key.DirectionDown -> r.stepPanel(true)
                     e.key == back || e.key == Key.PageUp || e.key == Key.DirectionUp -> r.stepPanel(false)
                     e.key == Key.B || e.key == Key.Enter -> {
@@ -396,7 +399,7 @@ private fun Spread(r: ReaderState, pages: List<Int>, w: Float, h: Float, current
     val hudTopPx = with(d) { 64.dp.toPx() }
     val hudBottomPx = with(d) { 78.dp.toPx() }
 
-    val targetCam = if (focusedPanel != null && focusedBaseRect != null) {
+    val baseTargetCam = if (focusedPanel != null && focusedBaseRect != null) {
         ComicCameraMath.computePanelCamera(
             panel = focusedPanel.bounds,
             imageRect = focusedBaseRect,
@@ -409,17 +412,46 @@ private fun Spread(r: ReaderState, pages: List<Int>, w: Float, h: Float, current
     } else {
         CameraTransform.Identity
     }
+    if (current && r.comicGuidedAvailable) {
+        SideEffect {
+            r.panelHudInsets = hudTopPx to hudBottomPx
+            r.currentBaseCamera = baseTargetCam
+        }
+    }
 
     val camSpec = spring<Float>(dampingRatio = 0.85f, stiffness = 400f)
-    val camScale by animateFloatAsState(targetCam.scale, camSpec, label = "panelScale")
-    val camOffX by animateFloatAsState(targetCam.offsetX, camSpec, label = "panelOffX")
-    val camOffY by animateFloatAsState(targetCam.offsetY, camSpec, label = "panelOffY")
+    val baseScale by animateFloatAsState(baseTargetCam.scale, camSpec, label = "panelScale")
+    val baseOffX by animateFloatAsState(baseTargetCam.offsetX, camSpec, label = "panelOffX")
+    val baseOffY by animateFloatAsState(baseTargetCam.offsetY, camSpec, label = "panelOffY")
     val scrimAlpha by animateFloatAsState(if (focusedPanel != null) 0.90f else 0f, camSpec, label = "panelScrim")
 
-    val liveCam = if (r.comicGuidedAvailable && current) CameraTransform(camScale, camOffX, camOffY) else CameraTransform.Identity
+    // Zoom extra dentro do quadro: acompanha 1:1 durante pinça/arraste e anima suavemente no toque duplo ou reset.
+    val zoomSpec = spring<Float>(dampingRatio = 0.88f, stiffness = 500f)
+    val animExtraZoom by animateFloatAsState(if (focusedPanel != null) r.panelZoom else 1f, zoomSpec, label = "extraZoom")
+    val animExtraPanX by animateFloatAsState(if (focusedPanel != null) r.panelPan.x else 0f, zoomSpec, label = "extraPanX")
+    val animExtraPanY by animateFloatAsState(if (focusedPanel != null) r.panelPan.y else 0f, zoomSpec, label = "extraPanY")
+
+    val extraZ = if (focusedPanel != null && r.panelGestureActive) r.panelZoom else animExtraZoom
+    val extraPX = if (focusedPanel != null && r.panelGestureActive) r.panelPan.x else animExtraPanX
+    val extraPY = if (focusedPanel != null && r.panelGestureActive) r.panelPan.y else animExtraPanY
+
+    val liveCam = if (r.comicGuidedAvailable && current) {
+        ComicCameraMath.applyPanelExtraZoom(
+            baseCam = CameraTransform(baseScale, baseOffX, baseOffY),
+            extraZoom = extraZ,
+            panX = extraPX,
+            panY = extraPY,
+            viewportH = h,
+            topInset = hudTopPx,
+            bottomInset = hudBottomPx,
+        )
+    } else {
+        CameraTransform.Identity
+    }
     if (current && r.comicGuidedAvailable) {
         SideEffect { r.currentCamera = liveCam }
     }
+    val targetTotalScale = baseTargetCam.scale * (if (focusedPanel != null) r.panelZoom else 1f)
 
     // Guarda o último quadro em foco para que o recorte iluminado acompanhe a câmera sem atraso ao abrir, trocar ou sair.
     var lastPanelBase by remember { mutableStateOf<ScreenRect?>(null) }
@@ -451,7 +483,7 @@ private fun Spread(r: ReaderState, pages: List<Int>, w: Float, h: Float, current
             horizontalArrangement = Arrangement.spacedBy(with(d) { gap.toDp() }), verticalAlignment = Alignment.CenterVertically,
         ) {
             pages.forEachIndexed { k, p ->
-                val fZoom = if (pf != null && pf.page == p) targetCam.scale else 1f
+                val fZoom = if (pf != null && pf.page == p) targetTotalScale else 1f
                 PageView(r, p, ratios[k] * ph, ph, focusZoom = fZoom)
             }
         }

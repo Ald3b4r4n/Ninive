@@ -18,6 +18,15 @@ interface PageLayoutDetector {
         pageHash: String,
         direction: ReadingDirection = ReadingDirection.LEFT_TO_RIGHT,
     ): PageLayout
+
+    /**
+     * Segunda passada em alta resolução sobre o recorte de um único quadro (essencial para quadros panorâmicos
+     * ou distantes cujas letras e balões ficam pequenos demais na página inteira).
+     */
+    suspend fun detectBalloonsInPanel(
+        panelPixels: PagePixels,
+        panelBounds: NormalizedRect,
+    ): List<Pair<NormalizedRect, List<Pair<Float, Float>>?>> = emptyList()
 }
 
 fun sha256Hex(bytes: ByteArray): String =

@@ -70,7 +70,7 @@ class HeuristicPageLayoutDetector : PageLayoutDetector {
 
         // 2. Detecta balões e caixas de legenda na página inteira (evitando perder balões que cruzam a borda do quadro).
         val edge = computeGradient(w, h, gray)
-        val balloons = detectBalloons(w, h, argb, gray, chroma, edge)
+        val balloons = detectBalloons(w, h, argb, gray, chroma, edge, requireDarkBorder = false)
 
         return ReadingOrderSorter.assembleLayout(
             pageHash = pageHash,
@@ -80,6 +80,51 @@ class HeuristicPageLayoutDetector : PageLayoutDetector {
             detectorTag = tag,
         )
     }
+
+    override suspend fun detectBalloonsInPanel(
+        panelPixels: PagePixels,
+        panelBounds: NormalizedRect,
+    ): List<Pair<NormalizedRect, List<Pair<Float, Float>>?>> {
+        val local = detectStrictBalloons(panelPixels)
+        return local.map { (r, poly) ->
+            mapLocalToPage(r, panelBounds) to poly?.map { (x, y) ->
+                (panelBounds.left + x * panelBounds.width).coerceIn(0f, 1f) to
+                    (panelBounds.top + y * panelBounds.height).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    /**
+     * Detecta balões e caixas de legenda (inclusive pêssego/creme/amarelos com contorno preto) com exigência
+     * de borda escura ao redor para evitar falsos positivos ao complementar o modelo ONNX.
+     */
+    fun detectStrictBalloons(pixels: PagePixels): List<Pair<NormalizedRect, List<Pair<Float, Float>>?>> {
+        val work = downsampleIfNeeded(pixels, MAX_WORK_DIM)
+        val w = work.width
+        val h = work.height
+        if (w < 24 || h < 24) return emptyList()
+        val n = w * h
+        val gray = IntArray(n)
+        val chroma = IntArray(n)
+        val argb = work.argb
+        for (i in 0 until n) {
+            val c = argb[i]
+            val r = (c ushr 16) and 0xFF
+            val g = (c ushr 8) and 0xFF
+            val b = c and 0xFF
+            gray[i] = (77 * r + 150 * g + 29 * b) ushr 8
+            chroma[i] = maxOf(r, g, b) - minOf(r, g, b)
+        }
+        val edge = computeGradient(w, h, gray)
+        return detectBalloons(w, h, argb, gray, chroma, edge, requireDarkBorder = true)
+    }
+
+    private fun mapLocalToPage(local: NormalizedRect, panel: NormalizedRect): NormalizedRect = NormalizedRect(
+        left = panel.left + local.left * panel.width,
+        top = panel.top + local.top * panel.height,
+        right = panel.left + local.right * panel.width,
+        bottom = panel.top + local.bottom * panel.height,
+    ).clamped()
 
     private data class IntBox(val x0: Int, val y0: Int, val x1: Int, val y1: Int) {
         val width: Int get() = (x1 - x0).coerceAtLeast(0)
@@ -584,6 +629,7 @@ class HeuristicPageLayoutDetector : PageLayoutDetector {
         gray: IntArray,
         chroma: IntArray,
         edge: IntArray,
+        requireDarkBorder: Boolean = false,
     ): List<Pair<NormalizedRect, List<Pair<Float, Float>>?>> {
         val n = w * h
         val pageArea = n.toFloat()
@@ -608,8 +654,8 @@ class HeuristicPageLayoutDetector : PageLayoutDetector {
 
         val visited = BooleanArray(n)
         val queue = IntArray(n)
-        val minCompPx = max(65, (pageArea * 0.00055f).toInt())
-        val maxCompPx = (pageArea * 0.14f).toInt()
+        val minCompPx = max(45, (pageArea * 0.00035f).toInt())
+        val maxCompPx = (pageArea * 0.22f).toInt()
         val rawFound = ArrayList<Triple<NormalizedRect, List<Pair<Float, Float>>?, Float>>()
 
         for (y in 2 until (h - 2)) {
@@ -686,8 +732,8 @@ class HeuristicPageLayoutDetector : PageLayoutDetector {
                 val bw = bx1 - bx0 + 1
                 val bh = by1 - by0 + 1
                 if (compCount < minCompPx) continue
-                if (bw < w * 0.026f || bh < h * 0.017f) continue
-                if (bw > w * 0.88f || bh > h * 0.45f) continue
+                if (bw < w * 0.022f || bh < h * 0.015f) continue
+                if (bw > w * 0.88f || bh > h * 0.55f) continue
                 val aspect = bw.toFloat() / bh.toFloat()
                 if (aspect < 0.22f || aspect > 9.5f) continue
 
@@ -698,7 +744,9 @@ class HeuristicPageLayoutDetector : PageLayoutDetector {
                 val meanC = sumC / compCount
                 val varC = (sumC2 / compCount) - meanC * meanC
                 val stdC = sqrt(max(0.0, varC))
-                if (stdL > 20.0 || stdC > 18.0) continue
+                val maxStdL = if (requireDarkBorder) 14.5 else 20.0
+                val maxStdC = if (requireDarkBorder) 13.0 else 18.0
+                if (stdL > maxStdL || stdC > maxStdC) continue
 
                 // Preenche buracos internos para localizar as letras escuras dentro do balão/legenda.
                 val mw = bw + 2
@@ -760,7 +808,8 @@ class HeuristicPageLayoutDetector : PageLayoutDetector {
 
                 val filledArea = compCount + holePixels
                 val solidity = filledArea.toFloat() / (bw * bh)
-                if (solidity < 0.46f) continue
+                val minSolidity = if (requireDarkBorder) 0.56f else 0.46f
+                if (solidity < minSolidity) continue
 
                 val inkRatio = darkHolePixels.toFloat() / filledArea
                 if (inkRatio < 0.022f || inkRatio > 0.50f) continue
@@ -768,7 +817,43 @@ class HeuristicPageLayoutDetector : PageLayoutDetector {
                 if (darkMaxX <= darkMinX || (darkMaxX - darkMinX) < bw * 0.22f) continue
 
                 val glyphCount = countGlyphComponents(darkHoleMask, bw, bh, filledArea)
-                if (glyphCount < 3) continue
+                if (glyphCount < (if (requireDarkBorder) 4 else 3)) continue
+
+                // No modo estrito (suplemento de legendas/balões para o ONNX), exige contorno escuro/nítido ao redor da caixa.
+                if (requireDarkBorder) {
+                    var borderTotal = 0
+                    var borderStrong = 0
+                    for (ly in 1..bh) {
+                        val imgY = by0 + (ly - 1)
+                        for (lx in 1..bw) {
+                            if (local[ly * mw + lx].toInt() != 1) continue
+                            val isEdgeOfComp =
+                                local[ly * mw + (lx - 1)].toInt() == 2 ||
+                                    local[ly * mw + (lx + 1)].toInt() == 2 ||
+                                    local[(ly - 1) * mw + lx].toInt() == 2 ||
+                                    local[(ly + 1) * mw + lx].toInt() == 2
+                            if (!isEdgeOfComp) continue
+                            borderTotal++
+                            var strong = false
+                            for (oy in -2..2) {
+                                val sy = imgY + oy
+                                if (sy !in 0 until h) continue
+                                for (ox in -2..2) {
+                                    val sx = bx0 + (lx - 1) + ox
+                                    if (sx !in 0 until w) continue
+                                    val idx = sy * w + sx
+                                    if (gray[idx] < 130 || edge[idx] >= 65) {
+                                        strong = true
+                                        break
+                                    }
+                                }
+                                if (strong) break
+                            }
+                            if (strong) borderStrong++
+                        }
+                    }
+                    if (borderTotal == 0 || borderStrong.toFloat() / borderTotal < 0.55f) continue
+                }
 
                 val padX = max(2, (bw * 0.03f).roundToInt())
                 val padY = max(2, (bh * 0.03f).roundToInt())
