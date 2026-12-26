@@ -185,6 +185,14 @@ fun main(args: Array<String>) {
             Thread.sleep(260)
             s.settle(16, 30)
             checkComic("Toque no centro (fora do balão) recolhe para FullPage", s.ui { r.focus == ReaderFocusState.FullPage }, "focus=${r.focus}")
+            checkComic("Barra superior (menu) volta visível ao sair do quadro", s.ui { r.bars }, "bars=${r.bars}")
+
+            // 4b) Mesmo se ocultar as barras na página inteira, tocar fora da página (área cinza acima) traz o menu de volta
+            s.ui { r.bars = false }
+            s.settle(6, 30)
+            s.click(s.w * 0.50f, s.h * 0.12f)
+            s.settle(8, 30)
+            checkComic("Tocar na área vazia acima da página reexibe a barra de menu", s.ui { r.bars }, "bars=${r.bars}")
 
             // 5) Modo Lupa de balões em tela cheia (diretamente de FullPage)
             s.ui { r.setComicFocusMode(ComicFocusMode.BALLOON) }

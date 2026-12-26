@@ -762,6 +762,7 @@ class ReaderState(val app: AppState, book: Book) {
         balloonLoadJob?.cancel()
         resetPanelZoom()
         focus = ReaderFocusState.FullPage
+        bars = true
         balloonImage = null
         balloonOriginScreen = null
     }

@@ -108,6 +108,11 @@ Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No 
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
 
+## Novidades da 1.1.3
+
+- **Menu sempre acessível nos quadrinhos (CBZ/CBR/CB7/CBT)**: ao sair do foco de quadro, a barra superior e a barra inferior voltam automaticamente; mesmo se você ocultar as barras na página inteira, tocar na área vazia acima/abaixo da página, nas faixas superior/inferior ou no botão discreto `⌄` no canto superior direito reexibe o menu na hora.
+- **Ligar/desligar o modo Quadros e Balões em 1 toque**: o botão dedicado na barra superior agora alterna diretamente entre ligado e desligado sem precisar fechar e abrir a revista novamente.
+
 ## Novidades da 1.1.2
 
 - **Zoom livre dentro dos quadros em foco (CBZ/CBR/CB7/CBT)**: dentro de um quadro ampliado, faça pinça, dê toque duplo (ou use `Ctrl + roda` / `+` e `−` no Windows) para aproximar até `4,5×` e arraste em qualquer direção; o botão `2,0×` no topo (ou outro toque duplo) volta ao enquadramento do quadro, e tocar nos balões continua funcionando mesmo com zoom.

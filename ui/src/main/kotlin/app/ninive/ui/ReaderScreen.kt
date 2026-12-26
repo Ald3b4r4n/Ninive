@@ -106,6 +106,7 @@ fun ReaderScreen(r: ReaderState) {
                     }
                 }
                 if ((r.bars || r.editing) && !r.inComicFocus) Bars(r, settings)
+                ComicShowBarsHandle(r)
                 ComicFocusLayers(r, settings)
                 SelectionActions(r)
                 ReaderAsks(r)
@@ -470,7 +471,16 @@ private fun Spread(r: ReaderState, pages: List<Int>, w: Float, h: Float, current
     val animBaseR by animateFloatAsState(activeBasePanel.right, camSpec, label = "baseR")
     val animBaseB by animateFloatAsState(activeBasePanel.bottom, camSpec, label = "baseB")
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxSize().then(
+            if (r.comicGuidedAvailable && current && !r.inComicFocus && r.zoom <= 1.01f) {
+                Modifier.pointerInput(r, pages) {
+                    detectTapGestures { r.bars = !r.bars }
+                }
+            } else Modifier,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
         Row(
             Modifier.wrapContentSize(unbounded = true)
                 .graphicsLayer {
@@ -672,6 +682,13 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float, pageW: Float, pageH: F
                 if (r.comicGuidedAvailable && r.zoom <= 1.01f && comicFocus != ComicFocusMode.OFF && pageW > 1f && pageH > 1f) {
                     if (shiftHeld) {
                         tryOpenBalloonFromFullPage(at, touch, generous = true)
+                        return
+                    }
+                    // Se as barras estiverem ocultas, tocar na faixa superior ou inferior traz o menu de volta imediatamente.
+                    val screenY = origin.y + at.y
+                    val vh = r.readerViewport.second
+                    if (!r.bars && vh > 0f && (screenY < vh * 0.11f || screenY > vh * 0.89f)) {
+                        r.bars = true
                         return
                     }
                     val nx = (at.x / pageW).coerceIn(0f, 1f)
@@ -1007,6 +1024,11 @@ private fun ViewMenu(r: ReaderState, settings: Settings) {
                             listOf(ComicFocusMode.GUIDED, ComicFocusMode.BALLOON).forEach { m ->
                                 FilterChip(settings.comicFocus == m, { r.setComicFocusMode(m) }, { Text(m.label) })
                             }
+                        }
+                        TextButton({ open = false; r.startGuidedReading() }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
+                            Icon(Icons.Rounded.ZoomIn, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ampliar 1º quadro desta página")
                         }
                     }
                 }

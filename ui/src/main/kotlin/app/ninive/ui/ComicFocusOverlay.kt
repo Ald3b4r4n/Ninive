@@ -59,21 +59,48 @@ private var lastPanelWheel = 0L
 
 /**
  * Botão direto no topo do leitor (somente CBZ/CBR/CB7/CBT):
- * 1 toque entra imediatamente no 1º quadro da página — sem menu complexo.
+ * 1 toque liga ou desliga o modo Quadros e Balões imediatamente.
  */
 @Composable
 fun ComicModeButton(r: ReaderState, settings: Settings) {
+    val active = settings.comicFocus != ComicFocusMode.OFF
     Tool(
         icon = Icons.Rounded.CenterFocusStrong,
-        title = "Ler quadro a quadro",
-        what = "Amplia o primeiro quadro da página. Você também pode tocar direto em qualquer quadro.",
+        title = if (active) "Desligar modo quadros e balões" else "Ligar modo quadros e balões",
+        what = if (active) "Toque para voltar à leitura normal de página inteira." else "Toque para ampliar quadros e balões ao tocar na página.",
         shortcut = "G",
-        selected = settings.comicFocus != ComicFocusMode.OFF,
+        selected = active,
     ) {
-        if (settings.comicFocus == ComicFocusMode.OFF) {
+        if (active) {
+            r.setComicFocusMode(ComicFocusMode.OFF)
+            r.app.message("Modo quadros e balões desligado")
+        } else {
             r.setComicFocusMode(ComicFocusMode.GUIDED)
+            r.app.message("Modo quadros e balões ligado — toque em um quadro")
         }
-        r.startGuidedReading()
+    }
+}
+
+/**
+ * Botão discreto flutuante para trazer as barras de volta quando estiverem ocultas em página inteira de HQ,
+ * garantindo que o menu nunca fique inacessível mesmo se a página estiver coberta de quadros.
+ */
+@Composable
+fun BoxScope.ComicShowBarsHandle(r: ReaderState) {
+    if (!r.comicGuidedAvailable || r.bars || r.editing || r.inComicFocus) return
+    IconButton(
+        onClick = { r.bars = true },
+        modifier = Modifier.align(Alignment.TopEnd)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+            .padding(top = 8.dp, end = 10.dp)
+            .size(40.dp)
+            .shadow(6.dp, CircleShape)
+            .clip(CircleShape)
+            .background(pal.card.copy(alpha = 0.88f))
+            .border(1.dp, pal.line, CircleShape)
+            .hint("Mostrar menu", "Exibe a barra superior e os controles do leitor."),
+    ) {
+        Icon(Icons.Rounded.KeyboardArrowDown, "Mostrar menu", tint = pal.ink)
     }
 }
 
