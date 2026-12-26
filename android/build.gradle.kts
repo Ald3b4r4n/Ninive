@@ -121,4 +121,5 @@ dependencies {
     implementation(libs.androidx.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mupdf.android)
+    implementation(libs.onnxruntime.android)
 }

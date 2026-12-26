@@ -29,6 +29,8 @@ import app.ninive.core.PagePixels
 import app.ninive.core.PageSize
 import app.ninive.core.ReleaseAsset
 import app.ninive.core.ReleaseInfo
+import app.ninive.core.comic.OnnxPageLayoutDetector
+import app.ninive.core.comic.PageLayoutDetector
 import app.ninive.ui.AppState
 import app.ninive.ui.NiniveApp
 import app.ninive.ui.Platform
@@ -139,6 +141,38 @@ object SkiaCodec : ImageCodec {
         }
     }.getOrNull()
 
+    /** Recorte HD direto via Skia drawImageRect sobre a sub-região original, sem re-escalar miniaturas borradas. */
+    override fun decodeRegion(data: ByteArray, x: Int, y: Int, width: Int, height: Int, maxDim: Int): PagePixels? = runCatching {
+        Image.makeFromEncoded(data).use { img ->
+            val rx0 = x.coerceIn(0, img.width - 1)
+            val ry0 = y.coerceIn(0, img.height - 1)
+            val rx1 = (x + width).coerceIn(rx0 + 1, img.width)
+            val ry1 = (y + height).coerceIn(ry0 + 1, img.height)
+            val rw = rx1 - rx0
+            val rh = ry1 - ry0
+            val scale = minOf(1f, maxDim.toFloat() / maxOf(rw, rh))
+            val outW = (rw * scale).toInt().coerceAtLeast(1)
+            val outH = (rh * scale).toInt().coerceAtLeast(1)
+            Bitmap().use { bmp ->
+                bmp.allocPixels(ImageInfo(outW, outH, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
+                Canvas(bmp).use { c ->
+                    c.drawImageRect(
+                        img,
+                        Rect.makeXYWH(rx0.toFloat(), ry0.toFloat(), rw.toFloat(), rh.toFloat()),
+                        Rect.makeWH(outW.toFloat(), outH.toFloat()),
+                        FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
+                        null,
+                        true,
+                    )
+                }
+                val bytes = bmp.readPixels() ?: return null
+                val ints = IntArray(outW * outH)
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(ints)
+                PagePixels(outW, outH, ints)
+            }
+        }
+    }.getOrNull()
+
     override fun jpeg(pixels: PagePixels, quality: Int): ByteArray = toImage(pixels).use { it.encodeToData(EncodedImageFormat.JPEG, quality)!!.bytes }
 
     fun bitmap(p: PagePixels): Bitmap {
@@ -156,11 +190,13 @@ object SkiaCodec : ImageCodec {
 
 private val incoming = Channel<String>(Channel.UNLIMITED)
 
-class DesktopPlatform : Platform {
+class DesktopPlatform(private val onnxRunner: DesktopOnnxRunner = DesktopOnnxRunner()) : Platform {
     override val appVersion = BuildInfo.VERSION
     override val isDesktop = true
+    override val comicLayoutDetector: PageLayoutDetector = OnnxPageLayoutDetector(onnxRunner)
     var frame: Frame? = null
     var onQuit: () -> Unit = {}
+    fun closeVision() = onnxRunner.close()
     private val full = mutableStateOf(false)
     override var fullscreen: Boolean
         get() = full.value
@@ -258,6 +294,7 @@ fun main(args: Array<String>) {
                 )
             }
             app.dispose()
+            platform.closeVision()
             instance.release()
             exitApplication()
         }

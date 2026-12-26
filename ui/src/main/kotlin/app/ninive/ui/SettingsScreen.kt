@@ -88,6 +88,9 @@ fun SettingsScreen(app: AppState, s: Settings, data: LibraryData) {
                 Category.entries.forEach { c ->
                     SettingRow(c.label, "Como as páginas aparecem") { Pick(s.mode(c), ViewMode.entries, { it.label }) { v -> app.settings.update { it.copy(modes = it.modes + (c to v)) } } }
                 }
+                SettingRow("Foco em quadrinhos (CBZ/CBR)", "Ampliar quadros e balões ao tocar nas páginas de HQ.") {
+                    Pick(s.comicFocus, ComicFocusMode.entries, { it.label }) { v -> app.settings.update { it.copy(comicFocus = v) } }
+                }
                 if (!app.platform.isDesktop) Toggle("Manter a tela acesa", "Enquanto um livro estiver aberto.", s.keepScreenOn) { v -> app.settings.update { it.copy(keepScreenOn = v) } }
             }
             app.platform.ExtraSettings(app)

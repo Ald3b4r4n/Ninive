@@ -47,12 +47,14 @@ class BookFacts(
 class Engine(private val cache: File, private val codec: ImageCodec) {
     private val converted = File(cache, "convertidos")
     private val work = File(cache, "trabalho")
+    val layoutCacheDir = File(cache, "quadros")
 
     init {
         // Sobras de uma sessão que terminou à força.
         work.deleteRecursively()
         work.mkdirs()
         converted.mkdirs()
+        layoutCacheDir.mkdirs()
     }
 
     private fun scratch(ext: String) = File(work, UUID.randomUUID().toString() + ext)

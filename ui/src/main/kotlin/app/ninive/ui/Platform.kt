@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import app.ninive.core.PagePixels
 import app.ninive.core.ReleaseAsset
 import app.ninive.core.ReleaseInfo
+import app.ninive.core.comic.HeuristicPageLayoutDetector
+import app.ninive.core.comic.PageLayoutDetector
 import java.io.File
 
 /** Recursos que dependem do sistema (arquivos, pastas, área de transferência, atualização). */
@@ -26,6 +28,14 @@ interface Platform {
 
     fun bitmap(pixels: PagePixels): ImageBitmap
     fun decode(data: ByteArray): ImageBitmap?
+
+    /** Detector offline de quadros e balões para quadrinhos (ONNX Runtime com fallback heurístico). */
+    val comicLayoutDetector: PageLayoutDetector get() = HeuristicPageLayoutDetector()
+
+    /** Leitura em voz alta opcional quando um balão traz texto OCR. */
+    val canSpeak: Boolean get() = false
+    fun speakText(text: String) {}
+    fun stopSpeaking() {}
 
     /** Erro que fechou o app na última vez (lido uma única vez), ou null. */
     fun takeCrashReport(): String? = null

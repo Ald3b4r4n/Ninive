@@ -80,5 +80,7 @@ interface ImageCodec {
     /** Largura e altura sem decodificar tudo, ou null se não reconhecer. */
     fun size(data: ByteArray): PageSize?
     fun decode(data: ByteArray, width: Int, height: Int): PagePixels?
+    /** Decodifica apenas um recorte em alta resolução, evitando carregar a página inteira em RAM. */
+    fun decodeRegion(data: ByteArray, x: Int, y: Int, width: Int, height: Int, maxDim: Int = 1800): PagePixels? = null
     fun jpeg(pixels: PagePixels, quality: Int): ByteArray
 }

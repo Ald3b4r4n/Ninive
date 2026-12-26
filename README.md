@@ -34,6 +34,7 @@ O nome vem da biblioteca de Assurbanipal, em Nínive, uma das primeiras grandes 
 
 ### Leitor
 - Uma página, **duas páginas** (lado a lado, como uma revista aberta) ou rolagem contínua; leitura da direita para a esquerda para mangá.
+- **Quadrinhos (CBZ, CBR, CB7, CBT)**: **leitura quadro a quadro** (toque em um quadro para ampliar com câmera suave e fundo escurecido; deslize ou toque nas laterais para seguir na ordem de leitura; toque no centro ou faça pinça para voltar à página inteira) e **magnificação de balões de fala** em recorte de alta resolução (tocando no balão dentro do quadro, segurando na página inteira ou ativando o modo *Lupa de balões*, com controles `A−`/`A+`).
 - E-books com **texto refluído**: tamanho da letra, fonte, margens, espaço entre linhas e alinhamento; a página onde você estava é mantida ao mudar o tamanho.
 - Cores de leitura: normal, **sépia** e **escura** (também para quadrinhos e DjVu).
 - Sumário, marcadores, miniaturas das páginas, **busca sem ligar para acentos**, seleção e cópia de texto, links internos.
@@ -106,6 +107,13 @@ Cada [release](https://github.com/Ald3b4r4n/Ninive/releases) traz:
 Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No Android, permita o **acesso a todos os arquivos**
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
+
+## Novidades da 1.1.0
+
+- **Quadrinhos (CBZ, CBR, CB7 e CBT) — Leitura quadro a quadro**: toque em qualquer quadro da página para ampliar com animação suave de câmera e escurecimento do restante da página. Avance ou volte na ordem de leitura (ocidental ou mangá) deslizando, tocando nas laterais ou pela barra flutuante `< 1 / N >`; toque no centro ou faça pinça para retornar à página inteira.
+- **Magnificação de balões de fala**: dentro de um quadro ampliado, toque no balão para destacá-lo em recorte de alta resolução (via `BitmapRegionDecoder` no Android e recorte direto Skia no Windows) com controles `A−` / `A+`. Na página inteira, ative o modo **Lupa de balões** no topo do leitor — ou use toque longo (Android) / clique direito ou `Shift+Clique` (Windows) — para ampliar um balão diretamente sem dar zoom no quadro.
+- **Detecção offline (Heurística + ONNX Runtime)**: projeção recursiva de calhas, fallback por componentes conectados, detecção de balões, cache persistente em disco por SHA-256 com pré-carregamento da página seguinte, e camada `OnnxPageLayoutDetector` pronta para modelos YOLOv8/YOLOv11 em `models/ninive_layout.onnx` com fallback automático.
+- Os demais formatos (PDF, e-books, documentos e textos) permanecem inalterados.
 
 ## Novidades da 1.0.4
 

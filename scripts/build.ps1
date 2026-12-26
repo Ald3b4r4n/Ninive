@@ -32,9 +32,10 @@ Write-Host "==> Nínive $Version" -ForegroundColor Cyan
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 New-Item -ItemType Directory dist | Out-Null
 
-$tests = if ($SkipTests) { @() } else { @(':core:test') }
-& (Join-Path $PSScriptRoot 'gradle.ps1') "-Pninive.version=$Version" '--no-configuration-cache' `
-    @tests :android:assembleRelease :desktop:packageExe :desktop:packageMsi :desktop:createDistributable
+$gradleArgs = @("-Pninive.version=$Version", '--no-configuration-cache')
+if (-not $SkipTests) { $gradleArgs += ':core:test' }
+$gradleArgs += ':android:assembleRelease', ':desktop:packageExe', ':desktop:packageMsi', ':desktop:createDistributable'
+& (Join-Path $PSScriptRoot 'gradle.ps1') @gradleArgs
 if ($LASTEXITCODE -ne 0) { throw 'Falha na build do Gradle.' }
 
 $apk = Get-ChildItem android\build\outputs\apk\release -Filter *.apk | Select-Object -First 1

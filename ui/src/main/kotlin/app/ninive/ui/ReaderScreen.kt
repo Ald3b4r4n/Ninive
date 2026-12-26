@@ -3,6 +3,8 @@ package app.ninive.ui
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.Job
@@ -29,11 +31,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
@@ -46,6 +51,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.ninive.core.Box as PageBox
 import app.ninive.core.PageTint
+import app.ninive.core.comic.CameraTransform
+import app.ninive.core.comic.ComicCameraMath
+import app.ninive.core.comic.ReaderFocusState
+import app.ninive.core.comic.ScreenRect
 import app.ninive.core.docs.FormField
 import app.ninive.core.docs.MarkKind
 import app.ninive.core.docs.Note
@@ -95,7 +104,8 @@ fun ReaderScreen(r: ReaderState) {
                         if (r.panel != SidePanel.NONE && !wide) SidePanelView(r, Modifier.fillMaxSize())
                     }
                 }
-                if (r.bars || r.editing) Bars(r, settings)
+                if ((r.bars || r.editing) && !r.inComicFocus) Bars(r, settings)
+                ComicFocusLayers(r, settings)
                 SelectionActions(r)
                 ReaderAsks(r)
             }
@@ -131,6 +141,49 @@ private fun readerKey(r: ReaderState, e: KeyEvent): Boolean {
     val ctrl = e.isCtrlPressed || e.isMetaPressed
     val fwd = if (r.rightToLeft && r.mode != ViewMode.SCROLL) Key.DirectionLeft else Key.DirectionRight
     val back = if (fwd == Key.DirectionLeft) Key.DirectionRight else Key.DirectionLeft
+
+    // Atalhos dedicados durante foco de quadro ou balão (somente arquivos de quadrinhos).
+    if (r.comicGuidedAvailable) {
+        when (val f = r.focus) {
+            is ReaderFocusState.BalloonOverlay -> {
+                when {
+                    e.key == Key.Escape -> r.exitBalloon()
+                    e.key == fwd || e.key == Key.PageDown || e.key == Key.Spacebar -> r.stepBalloon(true)
+                    e.key == back || e.key == Key.PageUp -> r.stepBalloon(false)
+                    e.key == Key.Equals || e.key == Key.Plus || e.key == Key.NumPadAdd -> r.adjustBalloonScale(+0.15f)
+                    e.key == Key.Minus || e.key == Key.NumPadSubtract -> r.adjustBalloonScale(-0.15f)
+                    else -> return false
+                }
+                return true
+            }
+            is ReaderFocusState.PanelFocus -> {
+                when {
+                    e.key == Key.Escape -> r.exitFocus()
+                    e.key == fwd || e.key == Key.PageDown || e.key == Key.Spacebar || e.key == Key.DirectionDown -> r.stepPanel(true)
+                    e.key == back || e.key == Key.PageUp || e.key == Key.DirectionUp -> r.stepPanel(false)
+                    e.key == Key.B || e.key == Key.Enter -> {
+                        val b = r.comicLayouts[f.page]?.panels?.getOrNull(f.panelIndex)?.balloons?.firstOrNull()
+                        if (b != null) {
+                            val base = r.pageBaseRects[f.page]
+                            val origin = if (base != null && r.readerViewport.first > 0f && r.readerViewport.second > 0f) {
+                                ComicCameraMath.normalizedToScreen(b.bounds, base, r.readerViewport.first, r.readerViewport.second, r.currentCamera)
+                            } else null
+                            r.openBalloon(f.page, b, f, origin)
+                        }
+                    }
+                    else -> return false
+                }
+                return true
+            }
+            ReaderFocusState.FullPage -> {
+                if (!ctrl && e.key == Key.G && r.app.settings.now.comicFocus != ComicFocusMode.OFF) {
+                    r.startGuidedReading()
+                    return true
+                }
+            }
+        }
+    }
+
     when {
         ctrl && e.key == Key.F -> r.panel = SidePanel.SEARCH
         ctrl && e.key == Key.S && r.editable -> r.save()
@@ -164,6 +217,7 @@ private fun Pages(r: ReaderState, settings: Settings) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
         areaWidth = w
+        r.readerViewport = w to h
         if (r.reflow) {
             val cols = if (r.mode == ViewMode.DOUBLE) 2 else 1
             val pw = minOf(w / cols, with(d) { (if (cols == 2) 640.dp else 820.dp).toPx() })
@@ -182,6 +236,7 @@ private fun Modifier.zoomGestures(r: ReaderState) = pointerInput(r) {
     var lastUpAt = Offset.Zero
     awaitEachGesture {
         val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (r.inComicFocus) return@awaitEachGesture
         val center = Offset(size.width / 2f, size.height / 2f)
         val reading = !(r.editing && r.tool != EditTool.READ)
         // Segundo toque logo depois do primeiro, no mesmo lugar: liga ou desliga o zoom.
@@ -247,6 +302,7 @@ private fun Modifier.zoomGestures(r: ReaderState) = pointerInput(r) {
     awaitPointerEventScope {
         while (true) {
             val e = awaitPointerEvent(PointerEventPass.Initial)
+            if (r.inComicFocus) continue
             if (e.type != PointerEventType.Scroll) continue
             val c = e.changes.first()
             val dy = c.scrollDelta.y
@@ -286,7 +342,7 @@ private fun Paged(r: ReaderState, w: Float, h: Float) {
         }
         HorizontalPager(
             state, Modifier.fillMaxSize(), beyondViewportPageCount = 1, reverseLayout = r.rightToLeft,
-            userScrollEnabled = r.zoom <= 1.01f && !(r.editing && r.tool != EditTool.READ), key = { it },
+            userScrollEnabled = r.zoom <= 1.01f && !r.inComicFocus && !(r.editing && r.tool != EditTool.READ), key = { it },
         ) { i ->
             val spread = r.spreads.getOrNull(i) ?: return@HorizontalPager
             Spread(r, if (r.rightToLeft) spread.reversed() else spread, w, h, i == state.currentPage)
@@ -315,12 +371,108 @@ private fun Spread(r: ReaderState, pages: List<Int>, w: Float, h: Float, current
     }
     val off = if (current) r.pan else Offset.Zero
     val d = LocalDensity.current
+
+    // Retângulos base (escala 1.0) exatos de cada página no spread (usados pela câmera quadro-a-quadro e Hero do balão).
+    val totalBase = ratios.sum() * fitH + gap * (pages.size - 1)
+    val rowLeft = (w - totalBase) / 2f
+    val rowTop = (h - fitH) / 2f
+    val baseRects = remember(pages, ratios, w, h, gap) {
+        var curX = rowLeft
+        pages.mapIndexed { k, p ->
+            val pw = ratios[k] * fitH
+            val rect = ScreenRect(curX, rowTop, curX + pw, rowTop + fitH)
+            curX += pw + gap
+            p to rect
+        }.toMap()
+    }
+    if (current && r.comicGuidedAvailable) {
+        SideEffect { baseRects.forEach { (p, rect) -> r.pageBaseRects[p] = rect } }
+    }
+
+    val pf = if (current && r.comicGuidedAvailable) r.activePanelFocus?.takeIf { it.page in pages } else null
+    val focusedPanel = pf?.let { r.comicLayouts[it.page]?.panels?.getOrNull(it.panelIndex) }
+    val focusedBaseRect = pf?.let { baseRects[it.page] }
+    val hudTopPx = with(d) { 64.dp.toPx() }
+    val hudBottomPx = with(d) { 78.dp.toPx() }
+
+    val targetCam = if (focusedPanel != null && focusedBaseRect != null) {
+        ComicCameraMath.computePanelCamera(
+            panel = focusedPanel.bounds,
+            imageRect = focusedBaseRect,
+            viewportW = w,
+            viewportH = h,
+            margin = 0.92f,
+            topInset = hudTopPx,
+            bottomInset = hudBottomPx,
+        )
+    } else {
+        CameraTransform.Identity
+    }
+
+    val camSpec = spring<Float>(dampingRatio = 0.85f, stiffness = 400f)
+    val camScale by animateFloatAsState(targetCam.scale, camSpec, label = "panelScale")
+    val camOffX by animateFloatAsState(targetCam.offsetX, camSpec, label = "panelOffX")
+    val camOffY by animateFloatAsState(targetCam.offsetY, camSpec, label = "panelOffY")
+    val scrimAlpha by animateFloatAsState(if (focusedPanel != null) 0.90f else 0f, camSpec, label = "panelScrim")
+
+    val liveCam = if (r.comicGuidedAvailable && current) CameraTransform(camScale, camOffX, camOffY) else CameraTransform.Identity
+    if (current && r.comicGuidedAvailable) {
+        SideEffect { r.currentCamera = liveCam }
+    }
+
+    // Guarda o último quadro em foco para que o recorte iluminado acompanhe a câmera sem atraso ao abrir, trocar ou sair.
+    var lastPanelBase by remember { mutableStateOf<ScreenRect?>(null) }
+    val activeBasePanel = if (focusedPanel != null && focusedBaseRect != null) {
+        ScreenRect(
+            focusedBaseRect.left + focusedPanel.bounds.left * focusedBaseRect.width,
+            focusedBaseRect.top + focusedPanel.bounds.top * focusedBaseRect.height,
+            focusedBaseRect.left + focusedPanel.bounds.right * focusedBaseRect.width,
+            focusedBaseRect.top + focusedPanel.bounds.bottom * focusedBaseRect.height,
+        ).also { lastPanelBase = it }
+    } else {
+        lastPanelBase ?: ScreenRect(0f, 0f, w, h)
+    }
+    val animBaseL by animateFloatAsState(activeBasePanel.left, camSpec, label = "baseL")
+    val animBaseT by animateFloatAsState(activeBasePanel.top, camSpec, label = "baseT")
+    val animBaseR by animateFloatAsState(activeBasePanel.right, camSpec, label = "baseR")
+    val animBaseB by animateFloatAsState(activeBasePanel.bottom, camSpec, label = "baseB")
+
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Row(
-            Modifier.wrapContentSize(unbounded = true).offset { androidx.compose.ui.unit.IntOffset(off.x.roundToInt(), off.y.roundToInt()) },
+            Modifier.wrapContentSize(unbounded = true)
+                .graphicsLayer {
+                    scaleX = liveCam.scale
+                    scaleY = liveCam.scale
+                    translationX = liveCam.offsetX
+                    translationY = liveCam.offsetY
+                }
+                .offset { androidx.compose.ui.unit.IntOffset(off.x.roundToInt(), off.y.roundToInt()) },
             horizontalArrangement = Arrangement.spacedBy(with(d) { gap.toDp() }), verticalAlignment = Alignment.CenterVertically,
         ) {
-            pages.forEachIndexed { k, p -> PageView(r, p, ratios[k] * ph, ph) }
+            pages.forEachIndexed { k, p ->
+                val fZoom = if (pf != null && pf.page == p) targetCam.scale else 1f
+                PageView(r, p, ratios[k] * ph, ph, focusZoom = fZoom)
+            }
+        }
+        // Scrim escurecendo o restante da página fora do quadro em foco (recorte limpo via ClipOp.Difference).
+        if (r.comicGuidedAvailable && current && scrimAlpha > 0.01f) {
+            Canvas(Modifier.fillMaxSize()) {
+                val px = size.width / 2f
+                val py = size.height / 2f
+                val sl = (px + (animBaseL - px) * liveCam.scale + liveCam.offsetX).coerceIn(0f, size.width)
+                val st = (py + (animBaseT - py) * liveCam.scale + liveCam.offsetY).coerceIn(0f, size.height)
+                val sr = (px + (animBaseR - px) * liveCam.scale + liveCam.offsetX).coerceIn(sl, size.width)
+                val sb = (py + (animBaseB - py) * liveCam.scale + liveCam.offsetY).coerceIn(st, size.height)
+                clipRect(sl, st, sr, sb, ClipOp.Difference) {
+                    drawRect(Color.Black.copy(alpha = scrimAlpha))
+                }
+                drawRect(
+                    Color.White.copy(alpha = 0.28f * (scrimAlpha / 0.90f)),
+                    topLeft = Offset(sl, st),
+                    size = Size((sr - sl).coerceAtLeast(0f), (sb - st).coerceAtLeast(0f)),
+                    style = Stroke(1.5.dp.toPx()),
+                )
+            }
         }
     }
 }
@@ -403,12 +555,12 @@ private fun Scrolling(r: ReaderState, w: Float, h: Float) {
 }
 
 @Composable
-fun PageView(r: ReaderState, p: Int, w: Float, h: Float) {
+fun PageView(r: ReaderState, p: Int, w: Float, h: Float, focusZoom: Float = 1f) {
     val d = LocalDensity.current
     val settings by r.app.settings.flow.collectAsState()
     var image by remember(p) { mutableStateOf<ImageBitmap?>(r.cachedPage(p)) }
-    // Largura arredondada: a pinça não pede um desenho novo a cada quadro.
-    val want = (w / 96f).roundToInt().coerceAtLeast(1) * 96
+    // Largura arredondada: a pinça não pede um desenho novo a cada quadro; no foco de quadro, decodifica nítido.
+    val want = (w * maxOf(1f, focusZoom) / 96f).roundToInt().coerceAtLeast(1) * 96
     LaunchedEffect(p, want, r.version(p), settings.tint, r.pageCount) {
         if (image != null) delay(110)
         r.draw(p, want)?.let { image = it }
@@ -416,14 +568,14 @@ fun PageView(r: ReaderState, p: Int, w: Float, h: Float) {
     }
     Box(Modifier.size(with(d) { w.toDp() }, with(d) { h.toDp() }).background(Color.White)) {
         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
-        Overlay(r, p, w / r.size(p).width)
+        Overlay(r, p, w / r.size(p).width, w, h)
     }
 }
 
 // ---- Camada de interação de cada página
 
 @Composable
-private fun Overlay(r: ReaderState, p: Int, scale: Float) {
+private fun Overlay(r: ReaderState, p: Int, scale: Float, pageW: Float, pageH: Float) {
     val uri = LocalUriHandler.current
     val accent = pal.accent
     val settings by r.app.settings.flow.collectAsState()
@@ -432,7 +584,34 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float) {
 
     fun u(o: Offset) = Vec(o.x / scale, o.y / scale)
 
-    fun tap(at: Offset, touch: Boolean) {
+    fun balloonOriginInScreen(bounds: app.ninive.core.comic.NormalizedRect): ScreenRect {
+        val base = r.pageBaseRects[p] ?: ScreenRect(origin.x, origin.y, origin.x + pageW, origin.y + pageH)
+        return ScreenRect(
+            base.left + bounds.left * base.width,
+            base.top + bounds.top * base.height,
+            base.left + bounds.right * base.width,
+            base.top + bounds.bottom * base.height,
+        )
+    }
+
+    /** Tenta abrir lupa de balão diretamente em FullPage (toque longo, botão direito, Shift+clique ou modo Lupa). */
+    fun tryOpenBalloonFromFullPage(at: Offset, touch: Boolean, generous: Boolean) {
+        if (!r.comicGuidedAvailable || pageW <= 1f || pageH <= 1f) return
+        val nx = (at.x / pageW).coerceIn(0f, 1f)
+        val ny = (at.y / pageH).coerceIn(0f, 1f)
+        val tol = when {
+            generous -> 0.042f
+            touch -> 0.032f
+            else -> 0.016f
+        }
+        r.scope.launch {
+            val layout = r.requireComicLayout(p) ?: return@launch
+            val hit = ComicCameraMath.hitTestBalloon(layout.allBalloons(), nx, ny, tol, tol) ?: return@launch
+            r.openBalloon(p, hit, ReaderFocusState.FullPage, balloonOriginInScreen(hit.bounds))
+        }
+    }
+
+    fun tap(at: Offset, touch: Boolean, shiftHeld: Boolean = false) {
         val v = u(at)
         val tool = if (r.editing) r.tool else EditTool.READ
         when (tool) {
@@ -454,6 +633,42 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float) {
                     return
                 }
                 r.notes[p].orEmpty().lastOrNull { it.kind == Note.Kind.TEXT && it.box.contains(v.x, v.y) && it.contents.isNotBlank() }?.let { r.ask = Ask.ShowNote(it.contents); return }
+
+                // Leitura inteligente de quadrinhos (somente CBZ/CBR/CB7/CBT) sem interferir nos outros formatos.
+                val comicFocus = settings.comicFocus
+                if (r.comicGuidedAvailable && r.zoom <= 1.01f && comicFocus != ComicFocusMode.OFF && pageW > 1f && pageH > 1f) {
+                    if (shiftHeld) {
+                        tryOpenBalloonFromFullPage(at, touch, generous = true)
+                        return
+                    }
+                    val nx = (at.x / pageW).coerceIn(0f, 1f)
+                    val ny = (at.y / pageH).coerceIn(0f, 1f)
+                    val x = (origin.x + at.x) / areaWidth
+                    val turn = r.mode != ViewMode.SCROLL && (x < 0.28f || x > 0.72f)
+                    val taps = r.doubleTaps
+                    r.scope.launch {
+                        delay(DOUBLE_TAP_WAIT)
+                        if (r.doubleTaps != taps || r.inComicFocus || r.zoom > 1.01f) return@launch
+                        val layout = r.requireComicLayout(p)
+                        if (comicFocus == ComicFocusMode.BALLOON && layout != null) {
+                            val tol = if (touch) 0.032f else 0.016f
+                            val bHit = ComicCameraMath.hitTestBalloon(layout.allBalloons(), nx, ny, tol, tol)
+                            if (bHit != null) {
+                                r.openBalloon(p, bHit, ReaderFocusState.FullPage, balloonOriginInScreen(bHit.bounds))
+                                return@launch
+                            }
+                        } else if (comicFocus == ComicFocusMode.GUIDED && layout != null && layout.hasGuidedPanels) {
+                            val pIdx = ComicCameraMath.hitTestPanel(layout.panels, nx, ny)
+                            if (pIdx != null) {
+                                r.enterPanelFocus(p, pIdx)
+                                return@launch
+                            }
+                        }
+                        if (turn) r.turn((x > 0.5f) != r.rightToLeft) else if (touch) r.bars = !r.bars
+                    }
+                    return
+                }
+
                 val x = (origin.x + at.x) / areaWidth
                 val zoomed = r.mode != ViewMode.SCROLL && r.zoom > 1.01f
                 val turn = r.mode != ViewMode.SCROLL && (touch || r.comic) && !zoomed && (x < 0.28f || x > 0.72f)
@@ -501,14 +716,31 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float) {
     }
 
     Canvas(
-        Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.pointerInput(p, scale, r.editing, r.tool, r.comic) {
+        Modifier.fillMaxSize().onGloballyPositioned {
+            origin = it.positionInRoot()
+            if (r.comicGuidedAvailable && r.mode == ViewMode.SCROLL) {
+                r.pageBaseRects[p] = ScreenRect(origin.x, origin.y, origin.x + pageW, origin.y + pageH)
+            }
+        }.pointerInput(p, scale, r.editing, r.tool, r.comic, settings.comicFocus) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val touch = down.type == PointerType.Touch
                 touchState.value = touch
-                if (down.isConsumed) return@awaitEachGesture
+                if (down.isConsumed || r.inComicFocus) return@awaitEachGesture
                 val tool = if (r.editing) r.tool else EditTool.READ
                 val start = down.position
+                val isSecondary = currentEvent.buttons.isSecondaryPressed
+                val shiftHeld = currentEvent.keyboardModifiers.isShiftPressed
+                // Botão direito no PC sobre quadrinho: lupa direta no balão de fala.
+                if (r.comicGuidedAvailable && tool == EditTool.READ && isSecondary && settings.comicFocus != ComicFocusMode.OFF) {
+                    down.consume()
+                    tryOpenBalloonFromFullPage(start, touch = false, generous = true)
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        e.changes.forEach { it.consume() }
+                        if (e.changes.none { it.pressed }) return@awaitEachGesture
+                    }
+                }
                 if (tool == EditTool.MOVE) {
                     // Agarra o que estiver sob o dedo antes de arrastar.
                     val v = u(start)
@@ -535,11 +767,15 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float) {
                         }
                     }
                     draft = null
-                    if (moved) finish(pts, tool) else tap(start, touch)
+                    if (moved) finish(pts, tool) else tap(start, touch, shiftHeld)
                 } else {
                     val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() ?: Unit }
                     when {
-                        up is PointerInputChange -> tap(start, touch)
+                        up is PointerInputChange -> tap(start, touch, shiftHeld)
+                        up == null && tool == EditTool.READ && r.comicGuidedAvailable && settings.comicFocus != ComicFocusMode.OFF && r.zoom <= 1.01f -> {
+                            // Toque longo em quadrinhos: magnifica o balão diretamente sobre a página inteira.
+                            tryOpenBalloonFromFullPage(start, touch = touch, generous = true)
+                        }
                         up == null && tool == EditTool.READ && !r.comic -> {
                             // Toque longo: seleciona a palavra e deixa arrastar para aumentar.
                             r.select(p, u(start), u(start))
@@ -637,11 +873,14 @@ private fun BoxScope.Bars(r: ReaderState, settings: Settings) {
             Tool(Icons.AutoMirrored.Rounded.List, "Sumário e páginas", "Capítulos, marcadores e miniaturas das páginas.", selected = r.panel in setOf(SidePanel.TOC, SidePanel.MARKS, SidePanel.THUMBS)) {
                 r.panel = if (r.panel == SidePanel.NONE || r.panel == SidePanel.SEARCH) (if (r.toc.isNotEmpty()) SidePanel.TOC else SidePanel.THUMBS) else SidePanel.NONE
             }
-            Tool(Icons.Rounded.Search, "Buscar no texto", "Encontra palavras em todas as páginas, sem ligar para acentos.", "Ctrl+F", selected = r.panel == SidePanel.SEARCH) {
-                r.panel = if (r.panel == SidePanel.SEARCH) SidePanel.NONE else SidePanel.SEARCH
+            if (!r.comic) {
+                Tool(Icons.Rounded.Search, "Buscar no texto", "Encontra palavras em todas as páginas, sem ligar para acentos.", "Ctrl+F", selected = r.panel == SidePanel.SEARCH) {
+                    r.panel = if (r.panel == SidePanel.SEARCH) SidePanel.NONE else SidePanel.SEARCH
+                }
             }
             val mark = r.marked()
             Tool(if (mark != null) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (mark != null) "Tirar marcador" else "Marcar esta página", "Guarda a página para voltar depois.", "Ctrl+D", selected = mark != null) { r.toggleMark() }
+            if (r.comicGuidedAvailable) ComicModeMenu(r, settings)
             ViewMenu(r, settings)
             if (r.editable) Tool(Icons.Rounded.Edit, if (r.editing) "Fechar ferramentas" else "Editar PDF", "Marcar, escrever, desenhar, assinar, preencher, corrigir texto e organizar páginas.", selected = r.editing) { r.toggleEditing() }
             MoreMenu(r)
@@ -703,6 +942,14 @@ private fun ViewMenu(r: ReaderState, settings: Settings) {
                         Checkbox(r.rightToLeft, null)
                         Spacer(Modifier.width(8.dp))
                         Text("Da direita para a esquerda (mangá)")
+                    }
+                }
+                if (r.comicGuidedAvailable) {
+                    Text("Foco em quadrinhos", style = MaterialTheme.typography.labelLarge, color = pal.soft)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ComicFocusMode.entries.forEach { m ->
+                            FilterChip(settings.comicFocus == m, { r.setComicFocusMode(m) }, { Text(m.label) })
+                        }
                     }
                 }
                 Text("Cores", style = MaterialTheme.typography.labelLarge, color = pal.soft)

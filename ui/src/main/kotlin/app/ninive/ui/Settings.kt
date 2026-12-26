@@ -20,6 +20,12 @@ enum class ViewMode(val label: String, val what: String) {
 
 enum class Sort(val label: String) { RECENT("Mais recentes"), TITLE("Título"), AUTHOR("Autor"), PROGRESS("Em andamento") }
 
+enum class ComicFocusMode(val label: String, val what: String) {
+    GUIDED("Quadros", "Toque em um quadrinho para ampliar em foco; toque no balão para destacar a fala."),
+    BALLOON("Lupa de balões", "Na página inteira, toque direto sobre um balão de fala para ampliá-lo."),
+    OFF("Desligado", "Mostra sempre a página inteira sem foco automático em quadros ou balões."),
+}
+
 @Serializable
 data class Stroke(val points: List<Float>)
 
@@ -31,6 +37,7 @@ data class Settings(
     val groupSeries: Boolean = true,
     val coverSize: Int = 150,
     val modes: Map<Category, ViewMode> = emptyMap(),
+    val comicFocus: ComicFocusMode = ComicFocusMode.GUIDED,
     val tint: PageTint = PageTint.NONE,
     val textSize: Float = 18f,
     val margin: Float = 1f,

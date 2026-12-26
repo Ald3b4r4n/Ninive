@@ -9,6 +9,9 @@ import app.ninive.core.PagePixels
 import app.ninive.core.PageSize
 import app.ninive.core.PageTint
 import app.ninive.core.Sniffer
+import app.ninive.core.comic.ComicCameraMath
+import app.ninive.core.comic.NormalizedRect
+import app.ninive.core.comic.sha256Hex
 import com.github.junrar.Archive
 import java.io.Closeable
 import java.io.File
@@ -53,6 +56,58 @@ class ComicDoc private constructor(private val source: PageSource, private val c
 
     /** Bytes originais da imagem, para exportar sem perda. */
     fun original(page: Int): ByteArray = source.read(page)
+
+    /** Hash SHA-256 dos bytes da página (chave de cache de quadros/balões). */
+    fun pageHash(page: Int): String = sha256Hex(source.read(page))
+
+    /** Decodifica em resolução reduzida (~800px no maior lado) para detecção rápida de quadros e balões. */
+    fun decodeForLayout(page: Int, maxDim: Int = 800): Pair<PagePixels, String>? {
+        val data = source.read(page)
+        val hash = sha256Hex(data)
+        val orig = sizes.getOrPut(page) { runCatching { codec.size(data) }.getOrNull() ?: PageSize(1000f, 1500f) }
+        val ow = orig.width.coerceAtLeast(1f)
+        val oh = orig.height.coerceAtLeast(1f)
+        val scale = minOf(1f, maxDim / maxOf(ow, oh))
+        val w = (ow * scale).toInt().coerceAtLeast(32)
+        val h = (oh * scale).toInt().coerceAtLeast(32)
+        val px = runCatching { codec.decode(data, w, h) }.getOrNull() ?: return null
+        return px to hash
+    }
+
+    /** Recorta uma sub-região diretamente dos bytes originais em alta resolução (para balões ampliados). */
+    fun decodeRegion(
+        page: Int,
+        rect: NormalizedRect,
+        maxDim: Int = 1800,
+        tint: PageTint = PageTint.NONE,
+        padding: Float = 0.04f,
+    ): PagePixels? {
+        val data = source.read(page)
+        val orig = sizes.getOrPut(page) { runCatching { codec.size(data) }.getOrNull() ?: PageSize(1000f, 1500f) }
+        val crop = ComicCameraMath.computeBalloonCropPixels(rect, orig.width.toInt(), orig.height.toInt(), padding)
+        if (crop.width <= 0 || crop.height <= 0) return null
+        val px = runCatching { codec.decodeRegion(data, crop.x, crop.y, crop.width, crop.height, maxDim) }.getOrNull()
+            ?: fallbackCrop(data, orig, crop, maxDim)
+            ?: return null
+        if (tint == PageTint.SEPIA) Tints.apply(px.argb, tint)
+        return px
+    }
+
+    private fun fallbackCrop(data: ByteArray, orig: PageSize, crop: app.ninive.core.comic.PixelCrop, maxDim: Int): PagePixels? {
+        val ow = orig.width.toInt().coerceAtLeast(1)
+        val oh = orig.height.toInt().coerceAtLeast(1)
+        val fullScale = minOf(1f, (maxDim * 2f) / maxOf(ow, oh))
+        val fw = (ow * fullScale).toInt().coerceAtLeast(1)
+        val fh = (oh * fullScale).toInt().coerceAtLeast(1)
+        val full = runCatching { codec.decode(data, fw, fh) }.getOrNull() ?: return null
+        val cx = (crop.x * fullScale).toInt().coerceIn(0, fw - 1)
+        val cy = (crop.y * fullScale).toInt().coerceIn(0, fh - 1)
+        val cw = (crop.width * fullScale).toInt().coerceIn(1, fw - cx)
+        val ch = (crop.height * fullScale).toInt().coerceIn(1, fh - cy)
+        val out = IntArray(cw * ch)
+        for (y in 0 until ch) System.arraycopy(full.argb, (cy + y) * fw + cx, out, y * cw, cw)
+        return PagePixels(cw, ch, out)
+    }
 
     override fun close() = source.close()
 

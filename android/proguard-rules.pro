@@ -3,8 +3,10 @@
 
 # Classes acessadas pelo código nativo.
 -keep class com.artifex.mupdf.fitz.** { *; }
+-keep class ai.onnxruntime.** { *; }
 -keep class app.ninive.core.djvu.DjvuNative { *; }
 -keep class app.ninive.core.ps.GhostscriptNative { *; }
+-dontwarn ai.onnxruntime.**
 
 # Apache POI (Word 97-2003), Commons Compress e junrar carregam partes por reflexão.
 -keep class org.apache.poi.hwpf.** { *; }

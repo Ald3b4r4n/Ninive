@@ -23,6 +23,14 @@ import app.ninive.core.Shelves
 import app.ninive.core.TextLayout
 import app.ninive.core.TextSelection
 import app.ninive.core.TocItem
+import app.ninive.core.comic.BalloonRegion
+import app.ninive.core.comic.CameraTransform
+import app.ninive.core.comic.ComicCameraMath
+import app.ninive.core.comic.PageLayout
+import app.ninive.core.comic.PageLayoutCache
+import app.ninive.core.comic.ReaderFocusState
+import app.ninive.core.comic.ReadingDirection
+import app.ninive.core.comic.ScreenRect
 import app.ninive.core.docs.ComicDoc
 import app.ninive.core.docs.FormField
 import app.ninive.core.docs.Note
@@ -130,6 +138,35 @@ class ReaderState(val app: AppState, book: Book) {
         private set
     var comic by mutableStateOf(false)
         private set
+
+    /** Recursos de foco quadro a quadro e lupa de balões: exclusivos para arquivos de quadrinhos (CBZ/CBR/CB7/CBT). */
+    val comicGuidedAvailable: Boolean get() = comic && book.format.isComicArchive
+    var focus by mutableStateOf<ReaderFocusState>(ReaderFocusState.FullPage)
+        private set
+    val inComicFocus: Boolean get() = comicGuidedAvailable && focus != ReaderFocusState.FullPage
+    val activePanelFocus: ReaderFocusState.PanelFocus?
+        get() = if (!comicGuidedAvailable) null
+        else (focus as? ReaderFocusState.PanelFocus) ?: ((focus as? ReaderFocusState.BalloonOverlay)?.returnState as? ReaderFocusState.PanelFocus)
+
+    val comicLayouts = mutableStateMapOf<Int, PageLayout>()
+    private val layoutCache = PageLayoutCache(app.engine.layoutCacheDir)
+    private var prefetchJob: Job? = null
+    private var balloonLoadJob: Job? = null
+    private var steppingCrossPage = false
+
+    /** Retângulo base (escala 1.0) de cada página visível dentro da viewport do leitor. */
+    val pageBaseRects = mutableMapOf<Int, ScreenRect>()
+    var readerViewport by mutableStateOf(0f to 0f)
+    var currentCamera by mutableStateOf(CameraTransform.Identity)
+
+    /** Recorte HD e posição inicial de tela do balão atualmente ampliado (animação Hero). */
+    var balloonImage by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var balloonCropSize by mutableStateOf(0 to 0)
+        private set
+    var balloonOriginScreen by mutableStateOf<ScreenRect?>(null)
+        private set
+
     var zoom by mutableFloatStateOf(1f)
     var pan by mutableStateOf(Offset.Zero)
 
@@ -229,6 +266,7 @@ class ReaderState(val app: AppState, book: Book) {
                 phase = Phase.Open
                 if (settings.keepScreenOn) app.platform.keepScreenOn(true)
                 readDetails()
+                if (comicGuidedAvailable && settings.comicFocus != ComicFocusMode.OFF) prefetchComicLayouts(start)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PasswordNeeded) {
@@ -340,12 +378,14 @@ class ReaderState(val app: AppState, book: Book) {
     fun onPage(p: Int) {
         if (p == page || p !in 0 until pageCount) return
         page = p
+        if (!steppingCrossPage && focus != ReaderFocusState.FullPage) exitFocus()
         if (mode != ViewMode.SCROLL) {
             zoom = 1f
             pan = Offset.Zero
         }
         selection = null
         keepProgress()
+        if (comicGuidedAvailable && settings.comicFocus != ComicFocusMode.OFF) prefetchComicLayouts(p)
     }
 
     private fun lastVisible() = if (mode == ViewMode.DOUBLE) spreads.getOrNull(spreadOf(page))?.last() ?: page else page
@@ -387,6 +427,7 @@ class ReaderState(val app: AppState, book: Book) {
 
     fun changeMode(m: ViewMode) {
         if (m == mode) return
+        if (focus != ReaderFocusState.FullPage) exitFocus()
         mode = m
         zoom = 1f
         pan = Offset.Zero
@@ -397,8 +438,188 @@ class ReaderState(val app: AppState, book: Book) {
 
     fun flipDirection() {
         rightToLeft = !rightToLeft
+        if (focus != ReaderFocusState.FullPage) exitFocus()
+        comicLayouts.clear()
         layoutVersion++
         app.library.update(book.id) { it.copy(rightToLeft = rightToLeft) }
+        if (comicGuidedAvailable && settings.comicFocus != ComicFocusMode.OFF) prefetchComicLayouts(page)
+    }
+
+    // ---- Foco quadro a quadro e magnificação de balões (exclusivo para CBZ/CBR/CB7/CBT)
+
+    private val readingDirection: ReadingDirection
+        get() = if (rightToLeft) ReadingDirection.RIGHT_TO_LEFT else ReadingDirection.LEFT_TO_RIGHT
+
+    fun setComicFocusMode(m: ComicFocusMode) {
+        app.settings.update { it.copy(comicFocus = m) }
+        if (m == ComicFocusMode.OFF) {
+            exitFocus()
+        } else if (comicGuidedAvailable) {
+            prefetchComicLayouts(page)
+        }
+    }
+
+    fun prefetchComicLayouts(centerPage: Int) {
+        if (!comicGuidedAvailable || pageCount <= 0) return
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.Default) {
+            val targets = listOf(centerPage, centerPage + 1, centerPage - 1).filter { it in 0 until pageCount }.distinct()
+            for (p in targets) detectPageLayout(p)
+        }
+    }
+
+    suspend fun requireComicLayout(p: Int): PageLayout? {
+        if (!comicGuidedAvailable || p !in 0 until pageCount) return null
+        comicLayouts[p]?.let { return it }
+        return withContext(Dispatchers.Default) { detectPageLayout(p) }
+    }
+
+    private suspend fun detectPageLayout(p: Int): PageLayout? {
+        if (!comicGuidedAvailable || disposed || p !in 0 until pageCount) return null
+        val detector = app.platform.comicLayoutDetector
+        val dir = readingDirection
+        comicLayouts[p]?.takeIf { it.detectorTag == detector.tag }?.let { return it }
+
+        val hash = use { d -> (d as? ComicDoc)?.let { runCatching { it.pageHash(p) }.getOrNull() } } ?: return null
+        val cached = withContext(Dispatchers.IO) { layoutCache.get(hash, dir, detector.tag) }
+        if (cached != null) {
+            withContext(Dispatchers.Main) { comicLayouts[p] = cached }
+            return cached
+        }
+
+        val decoded = use { d -> (d as? ComicDoc)?.let { runCatching { it.decodeForLayout(p, 800) }.getOrNull() } } ?: return null
+        val layout = detector.detect(decoded.first, decoded.second, dir)
+        withContext(Dispatchers.IO) { layoutCache.put(layout, dir) }
+        withContext(Dispatchers.Main) { comicLayouts[p] = layout }
+        return layout
+    }
+
+    fun enterPanelFocus(p: Int, panelIndex: Int) {
+        if (!comicGuidedAvailable || p !in 0 until pageCount) return
+        val layout = comicLayouts[p] ?: return
+        if (layout.panels.isEmpty()) return
+        val idx = panelIndex.coerceIn(0, layout.panels.lastIndex)
+        app.platform.stopSpeaking()
+        zoom = 1f
+        pan = Offset.Zero
+        bars = false
+        focus = ReaderFocusState.PanelFocus(p, idx)
+    }
+
+    fun startGuidedReading() {
+        if (!comicGuidedAvailable) return
+        scope.launch {
+            val layout = requireComicLayout(page)
+            if (layout != null && layout.panels.isNotEmpty()) {
+                enterPanelFocus(page, 0)
+            } else {
+                app.message("Nenhum quadro separado encontrado nesta página")
+            }
+        }
+    }
+
+    fun openBalloon(p: Int, balloon: BalloonRegion, returnState: ReaderFocusState, originScreen: ScreenRect? = null) {
+        if (!comicGuidedAvailable || p !in 0 until pageCount) return
+        app.platform.stopSpeaking()
+        balloonOriginScreen = originScreen
+        focus = ReaderFocusState.BalloonOverlay(p, balloon, returnState, extraScale = 1.0f)
+        loadBalloonCrop(p, balloon)
+    }
+
+    private fun loadBalloonCrop(p: Int, balloon: BalloonRegion) {
+        balloonLoadJob?.cancel()
+        balloonImage = null
+        balloonCropSize = 0 to 0
+        balloonLoadJob = scope.launch {
+            val tint = settings.tint
+            val px = use { d -> (d as? ComicDoc)?.decodeRegion(p, balloon.bounds, maxDim = 1800, tint = tint, padding = 0.04f) }
+                ?: return@launch
+            val bmp = withContext(Dispatchers.Default) { app.platform.bitmap(px) }
+            val current = focus as? ReaderFocusState.BalloonOverlay
+            if (current != null && current.page == p && current.balloon.id == balloon.id) {
+                balloonCropSize = px.width to px.height
+                balloonImage = bmp
+            }
+        }
+    }
+
+    fun adjustBalloonScale(delta: Float) {
+        val current = focus as? ReaderFocusState.BalloonOverlay ?: return
+        val next = (current.extraScale + delta).coerceIn(0.75f, 1.65f)
+        if (next != current.extraScale) focus = current.copy(extraScale = next)
+    }
+
+    fun stepPanel(forward: Boolean) {
+        val pf = activePanelFocus ?: return
+        val layout = comicLayouts[pf.page]
+        val nextIdx = pf.panelIndex + if (forward) 1 else -1
+        if (layout != null && nextIdx in layout.panels.indices) {
+            app.platform.stopSpeaking()
+            focus = ReaderFocusState.PanelFocus(pf.page, nextIdx)
+            return
+        }
+        val targetPage = pf.page + if (forward) 1 else -1
+        if (targetPage !in 0 until pageCount) {
+            if (forward) app.message(nextInSeries()?.let { "Fim desta edição. A próxima é ${it.title}" } ?: "Você chegou ao fim")
+            return
+        }
+        scope.launch {
+            steppingCrossPage = true
+            try {
+                goTo(targetPage)
+                val targetLayout = requireComicLayout(targetPage)
+                if (targetLayout != null && targetLayout.hasGuidedPanels) {
+                    val idx = if (forward) 0 else targetLayout.panels.lastIndex
+                    focus = ReaderFocusState.PanelFocus(targetPage, idx)
+                } else {
+                    exitFocus()
+                }
+            } finally {
+                steppingCrossPage = false
+            }
+        }
+    }
+
+    fun stepBalloon(forward: Boolean) {
+        val current = focus as? ReaderFocusState.BalloonOverlay ?: return
+        val layout = comicLayouts[current.page] ?: return
+        val list = layout.allBalloons()
+        if (list.size <= 1) return
+        val curIdx = list.indexOfFirst { it.id == current.balloon.id }
+        if (curIdx < 0) return
+        val nextIdx = curIdx + if (forward) 1 else -1
+        if (nextIdx !in list.indices) return
+        val nextBalloon = list[nextIdx]
+        val nextReturn = when (val ret = current.returnState) {
+            is ReaderFocusState.PanelFocus -> {
+                val pIdx = nextBalloon.panelId?.let { pid -> layout.panels.indexOfFirst { it.id == pid } }?.takeIf { it >= 0 } ?: ret.panelIndex
+                ReaderFocusState.PanelFocus(current.page, pIdx)
+            }
+            else -> ret
+        }
+        val baseRect = pageBaseRects[current.page]
+        val origin = if (baseRect != null && readerViewport.first > 0f && readerViewport.second > 0f) {
+            ComicCameraMath.normalizedToScreen(
+                nextBalloon.bounds, baseRect, readerViewport.first, readerViewport.second, currentCamera,
+            )
+        } else null
+        openBalloon(current.page, nextBalloon, nextReturn, origin)
+    }
+
+    fun exitBalloon() {
+        app.platform.stopSpeaking()
+        balloonLoadJob?.cancel()
+        val current = focus as? ReaderFocusState.BalloonOverlay ?: return
+        focus = current.returnState
+        balloonImage = null
+    }
+
+    fun exitFocus() {
+        app.platform.stopSpeaking()
+        balloonLoadJob?.cancel()
+        focus = ReaderFocusState.FullPage
+        balloonImage = null
+        balloonOriginScreen = null
     }
 
     fun setTint(t: PageTint) {
@@ -648,6 +869,8 @@ class ReaderState(val app: AppState, book: Book) {
     fun onBack() {
         when {
             ask != null -> ask = null
+            focus is ReaderFocusState.BalloonOverlay -> exitBalloon()
+            focus is ReaderFocusState.PanelFocus -> exitFocus()
             picked != null -> picked = null
             selection != null -> selection = null
             editing && tool != EditTool.READ -> choose(EditTool.READ)
@@ -661,6 +884,7 @@ class ReaderState(val app: AppState, book: Book) {
     fun dispose() {
         if (disposed) return
         disposed = true
+        app.platform.stopSpeaking()
         writeProgress()
         app.platform.keepScreenOn(false)
         scope.cancel()

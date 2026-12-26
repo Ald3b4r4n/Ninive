@@ -14,6 +14,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -54,6 +55,7 @@ import app.ninive.core.Format
 import app.ninive.core.PagePixels
 import app.ninive.core.ReleaseAsset
 import app.ninive.core.ReleaseInfo
+import app.ninive.core.comic.PageLayoutDetector
 import app.ninive.ui.AppState
 import app.ninive.ui.NiniveApp
 import app.ninive.ui.Platform
@@ -71,6 +73,9 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var appState: AppState? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
     private var files: CompletableDeferred<List<Uri>>? = null
     private val allFilesState = mutableStateOf(true)
     private val picking = mutableStateOf<CompletableDeferred<String?>?>(null)
@@ -152,6 +157,38 @@ class MainActivity : ComponentActivity() {
             Bitmap.createBitmap(pixels.argb, pixels.width, pixels.height, Bitmap.Config.ARGB_8888).asImageBitmap()
 
         override fun decode(data: ByteArray): ImageBitmap? = runCatching { BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap() }.getOrNull()
+
+        override val comicLayoutDetector: PageLayoutDetector
+            get() = (application as NiniveApplication).comicLayoutDetector
+
+        override val canSpeak: Boolean = true
+
+        override fun speakText(text: String) {
+            if (text.isBlank()) return
+            val existing = tts
+            if (existing != null && ttsReady) {
+                existing.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ninive-balloon")
+                return
+            }
+            pendingSpeech = text
+            if (existing == null) {
+                tts = TextToSpeech(this@MainActivity) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true
+                        tts?.language = java.util.Locale.forLanguageTag("pt-BR")
+                        pendingSpeech?.let {
+                            pendingSpeech = null
+                            tts?.speak(it, TextToSpeech.QUEUE_FLUSH, null, "ninive-balloon")
+                        }
+                    }
+                }
+            }
+        }
+
+        override fun stopSpeaking() {
+            pendingSpeech = null
+            runCatching { tts?.stop() }
+        }
 
         override fun takeCrashReport(): String? = CrashLog.take((application as NiniveApplication).crashFile) ?: nativeCrashReport()
 
@@ -235,6 +272,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { tts?.stop(); tts?.shutdown() }
+        tts = null
         if (isFinishing) appState?.dispose()
         super.onDestroy()
     }

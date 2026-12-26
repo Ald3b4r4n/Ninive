@@ -29,6 +29,7 @@ dependencies {
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
     implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.onnxruntime.jvm)
 }
 
 // Versão do app gerada a partir do Gradle.
@@ -76,7 +77,7 @@ compose.desktop {
             copyright = "Copyright 2026 Antonio Rafael. AGPL-3.0-or-later."
             licenseFile.set(rootProject.file("LICENSE"))
             appResourcesRootDir.set(layout.buildDirectory.dir("natives"))
-            modules("java.naming", "jdk.unsupported", "java.net.http", "java.prefs", "java.management", "java.xml", "java.sql", "jdk.crypto.ec", "jdk.charsets")
+            modules("java.naming", "jdk.unsupported", "java.net.http", "java.prefs", "java.management", "java.xml", "java.sql", "java.logging", "jdk.crypto.ec", "jdk.charsets")
 
             windows {
                 iconFile.set(rootProject.file("art/ninive.ico"))
@@ -111,4 +112,16 @@ tasks.register<JavaExec>("gestures") {
     mainClass.set("app.ninive.desktop.GesturesKt")
     jvmArgs("-Djava.library.path=${rootProject.file("native/windows").absolutePath}", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8")
     args(rootProject.file(".work/gestos").absolutePath)
+}
+
+// Testa leitura quadro a quadro e magnificação de balões em CBZ na interface real.
+tasks.register<JavaExec>("comicGestures") {
+    group = "verification"
+    classpath = sourceSets["test"].runtimeClasspath
+    workingDir = rootProject.projectDir
+    mainClass.set("app.ninive.desktop.ComicGesturesKt")
+    jvmArgs("-Djava.library.path=${rootProject.file("native/windows").absolutePath}", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8")
+    val outDir = providers.gradleProperty("comicOut").orElse(rootProject.file(".work/comic-gestos").absolutePath).get()
+    val strip = providers.gradleProperty("comicStrip").orElse("").get()
+    args(outDir, strip)
 }
