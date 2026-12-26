@@ -166,6 +166,8 @@ class ReaderState(val app: AppState, book: Book) {
         private set
     var balloonOriginScreen by mutableStateOf<ScreenRect?>(null)
         private set
+    /** Dica curta exibida uma única vez na sessão ao entrar no zoom por quadro. */
+    var comicHintDismissed by mutableStateOf(false)
 
     var zoom by mutableFloatStateOf(1f)
     var pan by mutableStateOf(Offset.Zero)
@@ -510,10 +512,17 @@ class ReaderState(val app: AppState, book: Book) {
         if (!comicGuidedAvailable) return
         scope.launch {
             val layout = requireComicLayout(page)
-            if (layout != null && layout.panels.isNotEmpty()) {
-                enterPanelFocus(page, 0)
-            } else {
-                app.message("Nenhum quadro separado encontrado nesta página")
+            when {
+                layout != null && layout.hasGuidedPanels -> enterPanelFocus(page, 0)
+                layout != null && layout.allBalloons().isNotEmpty() -> {
+                    val first = layout.allBalloons().first()
+                    val base = pageBaseRects[page]
+                    val origin = if (base != null && readerViewport.first > 0f && readerViewport.second > 0f) {
+                        ComicCameraMath.normalizedToScreen(first.bounds, base, readerViewport.first, readerViewport.second, currentCamera)
+                    } else null
+                    openBalloon(page, first, ReaderFocusState.FullPage, origin)
+                }
+                else -> app.message("Esta página é uma ilustração inteira sem quadros separados")
             }
         }
     }

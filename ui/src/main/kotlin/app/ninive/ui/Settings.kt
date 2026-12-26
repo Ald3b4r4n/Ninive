@@ -21,9 +21,9 @@ enum class ViewMode(val label: String, val what: String) {
 enum class Sort(val label: String) { RECENT("Mais recentes"), TITLE("Título"), AUTHOR("Autor"), PROGRESS("Em andamento") }
 
 enum class ComicFocusMode(val label: String, val what: String) {
-    GUIDED("Quadros", "Toque em um quadrinho para ampliar em foco; toque no balão para destacar a fala."),
-    BALLOON("Lupa de balões", "Na página inteira, toque direto sobre um balão de fala para ampliá-lo."),
-    OFF("Desligado", "Mostra sempre a página inteira sem foco automático em quadros ou balões."),
+    GUIDED("Quadros e balões", "Toque em um quadrinho para ampliar; toque no balão para ler maior."),
+    BALLOON("Só balões", "Na página inteira, toque direto nos balões de fala sem dar zoom no quadro."),
+    OFF("Desligado", "Página inteira sem ampliação automática."),
 }
 
 @Serializable

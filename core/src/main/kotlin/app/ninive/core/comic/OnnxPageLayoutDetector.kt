@@ -110,8 +110,8 @@ data class YoloConfig(
     val panelClassId: Int = 0,
     val balloonClassId: Int = 1,
     val textBlockClassId: Int? = null,
-    val panelThreshold: Float = 0.45f,
-    val balloonThreshold: Float = 0.35f,
+    val panelThreshold: Float = 0.40f,
+    val balloonThreshold: Float = 0.38f,
     val iouThreshold: Float = 0.45f,
     val maskChannels: Int = 0,
 )
@@ -284,21 +284,26 @@ class OnnxPageLayoutDetector(
         )
 
         if (layout.panels.isNotEmpty()) {
-            // Se o modelo só trouxe quadros sem balões (ex.: modelo 1 classe), aproveita os balões heurísticos.
-            if (layout.allBalloons().isEmpty()) {
-                val h = fallback.detect(pixels, pageHash, direction)
-                val hBalloons = h.allBalloons().map { it.bounds to it.polygon }
-                if (hBalloons.isNotEmpty()) {
-                    return ReadingOrderSorter.assembleLayout(
-                        pageHash = pageHash,
-                        rawPanels = layout.panels.map { it.bounds },
-                        rawBalloons = hBalloons,
-                        direction = direction,
-                        detectorTag = tag,
-                    )
-                }
+            val aspect = pixels.width.toFloat() / pixels.height.coerceAtLeast(1)
+            // Página dupla splash (landscape) com apenas 1 quadro inteiro: divide em metade esquerda/direita para leitura confortável no celular.
+            val finalPanels = if (layout.panels.size == 1 && !layout.hasGuidedPanels && aspect > 1.15f) {
+                listOf(NormalizedRect(0f, 0f, 0.50f, 1f), NormalizedRect(0.50f, 0f, 1f, 1f))
+            } else {
+                layout.panels.map { it.bounds }
             }
-            return layout
+            val onnxBalloons = layout.allBalloons().map { it.bounds to it.polygon }
+            val finalBalloons = if (onnxBalloons.isEmpty()) {
+                fallback.detect(pixels, pageHash, direction).allBalloons().map { it.bounds to it.polygon }
+            } else {
+                onnxBalloons
+            }
+            return ReadingOrderSorter.assembleLayout(
+                pageHash = pageHash,
+                rawPanels = finalPanels,
+                rawBalloons = finalBalloons,
+                direction = direction,
+                detectorTag = tag,
+            )
         }
 
         // Fallback automático se o ONNX não retornou quadros: mantém eventuais balões detectados pelo ONNX.

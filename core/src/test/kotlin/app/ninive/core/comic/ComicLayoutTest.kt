@@ -1,11 +1,15 @@
 package app.ninive.core.comic
 
 import app.ninive.core.PagePixels
+import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.nio.file.Files
+import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,6 +18,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 
 class ComicLayoutTest {
 
@@ -283,4 +288,69 @@ class ComicLayoutTest {
 
     private fun toPagePixels(img: BufferedImage): PagePixels =
         PagePixels(img.width, img.height, img.getRGB(0, 0, img.width, img.height, null, 0, img.width))
+
+    @Test
+    fun auditRealComicArchiveWhenProvided() = runBlocking {
+        val cbzPath = System.getProperty("ninive.auditCbz")
+        assumeTrue("sem -Pninive.auditCbz", !cbzPath.isNullOrBlank() && File(cbzPath).isFile)
+        val outDir = File(System.getProperty("ninive.auditOut") ?: "build/audit").apply { mkdirs() }
+        val detector = HeuristicPageLayoutDetector()
+        val codec = app.ninive.core.SamplesTest.AwtCodec
+        val work = Files.createTempDirectory("audit-cbz").toFile()
+        try {
+            app.ninive.core.docs.ComicDoc(File(cbzPath), codec, work).use { doc ->
+                println("=== AUDIT CBZ: ${File(cbzPath).name} (${doc.pageCount} páginas) ===")
+                var totalPanels = 0
+                var totalBalloons = 0
+                var guidedPages = 0
+                for (p in 0 until doc.pageCount) {
+                    val orig = doc.pageSize(p)
+                    val decoded = doc.decodeForLayout(p, 900) ?: continue
+                    val t0 = System.nanoTime()
+                    val layout = detector.detect(decoded.first, decoded.second, ReadingDirection.LEFT_TO_RIGHT)
+                    val ms = (System.nanoTime() - t0) / 1_000_000
+                    totalPanels += layout.panels.size
+                    totalBalloons += layout.allBalloons().size
+                    if (layout.hasGuidedPanels) guidedPages++
+                    val ratio = orig.width / orig.height
+                    println("P%02d (%dx%d r=%.2f) -> %2d quadros, %2d balões, guided=%-5s (%3d ms) | %s".format(
+                        p + 1, orig.width.toInt(), orig.height.toInt(), ratio,
+                        layout.panels.size, layout.allBalloons().size, layout.hasGuidedPanels, ms,
+                        layout.panels.joinToString(" ") { b -> "[%.2f,%.2f-%.2f,%.2f]".format(b.bounds.left, b.bounds.top, b.bounds.right, b.bounds.bottom) },
+                    ))
+                    // Salva miniatura anotada (verde=quadros, ciano=balões) para inspeção visual.
+                    val px = decoded.first
+                    val im = BufferedImage(px.width, px.height, BufferedImage.TYPE_INT_RGB)
+                    im.setRGB(0, 0, px.width, px.height, px.argb, 0, px.width)
+                    val g = im.createGraphics()
+                    g.stroke = BasicStroke(3f)
+                    g.font = Font(Font.SANS_SERIF, Font.BOLD, 24)
+                    layout.panels.forEachIndexed { idx, panel ->
+                        val b = panel.bounds
+                        val x = (b.left * px.width).toInt()
+                        val y = (b.top * px.height).toInt()
+                        val w = (b.width * px.width).toInt()
+                        val h = (b.height * px.height).toInt()
+                        g.color = Color(0, 220, 80)
+                        g.drawRect(x, y, w, h)
+                        g.color = Color(0, 140, 40)
+                        g.fillRect(x, y, 34, 28)
+                        g.color = Color.WHITE
+                        g.drawString("${idx + 1}", x + 8, y + 22)
+                    }
+                    g.stroke = BasicStroke(2.5f)
+                    for (bl in layout.allBalloons()) {
+                        val b = bl.bounds
+                        g.color = Color(0, 210, 255)
+                        g.drawRect((b.left * px.width).toInt(), (b.top * px.height).toInt(), (b.width * px.width).toInt(), (b.height * px.height).toInt())
+                    }
+                    g.dispose()
+                    ImageIO.write(im, "jpg", File(outDir, "p%02d.jpg".format(p + 1)))
+                }
+                println("=== TOTAL: $guidedPages/${doc.pageCount} páginas guiadas, $totalPanels quadros, $totalBalloons balões ===")
+            }
+        } finally {
+            work.deleteRecursively()
+        }
+    }
 }

@@ -1,7 +1,10 @@
 package app.ninive.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
-import androidx.compose.material.icons.automirrored.rounded.ViewQuilt
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -44,62 +46,34 @@ import app.ninive.core.docs.ComicDoc
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private var lastPanelWheel = 0L
 
-/** Botão no topo do leitor (somente para quadrinhos CBZ/CBR/CB7/CBT) para escolher o modo de foco. */
+/**
+ * Botão direto no topo do leitor (somente CBZ/CBR/CB7/CBT):
+ * 1 toque entra imediatamente no 1º quadro da página — sem menu complexo.
+ */
 @Composable
-fun ComicModeMenu(r: ReaderState, settings: Settings) {
-    var open by remember { mutableStateOf(false) }
-    val active = settings.comicFocus != ComicFocusMode.OFF
-    val icon = when (settings.comicFocus) {
-        ComicFocusMode.BALLOON -> Icons.Rounded.ChatBubbleOutline
-        else -> Icons.AutoMirrored.Rounded.ViewQuilt
-    }
-    Box {
-        Tool(
-            icon = icon,
-            title = "Foco em quadrinhos",
-            what = "Ampliar quadros ao tocar ou usar lupa direta nos balões de fala.",
-            selected = active,
-        ) { open = true }
-        DropdownMenu(open, { open = false }) {
-            Column(Modifier.width(290.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Leitura de quadrinhos", style = MaterialTheme.typography.labelLarge, color = pal.soft, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
-                ComicFocusMode.entries.forEach { m ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
-                            open = false
-                            r.setComicFocusMode(m)
-                        }.padding(horizontal = 4.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(settings.comicFocus == m, null)
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(m.label, style = MaterialTheme.typography.bodyMedium)
-                            Text(m.what, style = MaterialTheme.typography.bodySmall, color = pal.soft)
-                        }
-                    }
-                }
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                DropdownMenuItem(
-                    text = { Text("Ampliar 1º quadro desta página") },
-                    leadingIcon = { Icon(Icons.Rounded.ZoomIn, null) },
-                    onClick = {
-                        open = false
-                        r.startGuidedReading()
-                    },
-                )
-            }
+fun ComicModeButton(r: ReaderState, settings: Settings) {
+    Tool(
+        icon = Icons.Rounded.CenterFocusStrong,
+        title = "Ler quadro a quadro",
+        what = "Amplia o primeiro quadro da página. Você também pode tocar direto em qualquer quadro.",
+        shortcut = "G",
+        selected = settings.comicFocus != ComicFocusMode.OFF,
+    ) {
+        if (settings.comicFocus == ComicFocusMode.OFF) {
+            r.setComicFocusMode(ComicFocusMode.GUIDED)
         }
+        r.startGuidedReading()
     }
 }
 
 /**
- * Camadas interativas e HUD minimalista para PanelFocus e BalloonOverlay (somente arquivos de quadrinhos).
+ * Camadas interativas e HUD simples para PanelFocus e BalloonOverlay (somente arquivos de quadrinhos).
  */
 @Composable
 fun BoxScope.ComicFocusLayers(r: ReaderState, settings: Settings) {
@@ -119,6 +93,20 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
     val d = LocalDensity.current
     val swipePx = with(d) { 48.dp.toPx() }
 
+    // Dica curta exibida apenas uma vez na sessão e dispensada automaticamente após alguns segundos ou ao interagir.
+    var showTip by remember { mutableStateOf(!r.comicHintDismissed) }
+    LaunchedEffect(showTip) {
+        if (showTip) {
+            delay(4500)
+            showTip = false
+            r.comicHintDismissed = true
+        }
+    }
+    fun dismissTip() {
+        if (showTip) showTip = false
+        r.comicHintDismissed = true
+    }
+
     // No modo Rolagem Contínua, exibe o quadro focado recortado em alta resolução sobre fundo escurecido.
     var scrollPanelBmp by remember(pf.page, pf.panelIndex, r.mode, settings.tint) { mutableStateOf<ImageBitmap?>(null) }
     if (r.mode == ViewMode.SCROLL && panel != null) {
@@ -130,7 +118,7 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
 
     Box(Modifier.fillMaxSize()) {
         if (r.mode == ViewMode.SCROLL) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.78f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.86f)), contentAlignment = Alignment.Center) {
                 scrollPanelBmp?.let { bmp ->
                     Image(
                         bmp,
@@ -142,7 +130,7 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
             }
         }
 
-        // Camada transparente de gestos do PanelFocus (toque no balão, laterais 20%, centro recolhe, swipe e pinça).
+        // Gestos dentro do quadro em foco: toque no balão amplia, deslize/laterais trocam quadro, centro ou pinça recolhem.
         Box(
             Modifier.fillMaxSize().pointerInput(pf.page, pf.panelIndex, r.rightToLeft, r.mode) {
                 awaitEachGesture {
@@ -198,6 +186,7 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                         val hit = ComicCameraMath.hitTestBalloon(curPanel.balloons, norm.first, norm.second, tol, tol)
                             ?: (if (generous) ComicCameraMath.hitTestBalloon(lay.allBalloons(), norm.first, norm.second, tol, tol) else null)
                             ?: return false
+                        dismissTip()
                         r.openBalloon(pf.page, hit, pf, originOf(hit.bounds))
                         return true
                     }
@@ -216,7 +205,6 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                             awaitPointerEvent()
                         }
                         if (e == null) {
-                            // Toque longo dentro do quadro: tenta ampliar o balão diretamente.
                             if (openBalloonAt(start, generous = true)) longTriggered = true
                             continue
                         }
@@ -226,6 +214,7 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                             e.changes.forEach { it.consume() }
                             if (cumZoom < 0.84f && !pinchedOut) {
                                 pinchedOut = true
+                                dismissTip()
                                 r.exitFocus()
                             }
                         } else if (pressed.size == 1) {
@@ -241,17 +230,19 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                             if (!pinchedOut && !longTriggered) {
                                 if (abs(totalDx) > swipePx && abs(totalDx) > abs(totalDy) * 1.15f) {
                                     swiped = true
+                                    dismissTip()
                                     val goForward = (totalDx < 0f) != r.rightToLeft
                                     r.stepPanel(goForward)
                                 } else if (abs(totalDx) <= viewConfiguration.touchSlop && abs(totalDy) <= viewConfiguration.touchSlop) {
-                                    // Faixa extrema lateral (15%) navega quadros de forma confiável mesmo com balão encostado na borda.
                                     val edgeZone = ComicCameraMath.classifyPanelTapZone(start.x, size.width.toFloat(), r.rightToLeft, 0.15f)
                                     if (edgeZone == PanelTapZone.PREV) {
+                                        dismissTip()
                                         r.stepPanel(false)
                                     } else if (edgeZone == PanelTapZone.NEXT) {
+                                        dismissTip()
                                         r.stepPanel(true)
                                     } else if (!openBalloonAt(start, generous = false)) {
-                                        // Fora de balões: laterais (20%) navegam; centro recolhe para página inteira.
+                                        dismissTip()
                                         when (ComicCameraMath.classifyPanelTapZone(start.x, size.width.toFloat(), r.rightToLeft, 0.20f)) {
                                             PanelTapZone.PREV -> r.stepPanel(false)
                                             PanelTapZone.NEXT -> r.stepPanel(true)
@@ -275,6 +266,7 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                         val now = System.currentTimeMillis()
                         if (dy != 0f && now - lastPanelWheel > 240L) {
                             lastPanelWheel = now
+                            dismissTip()
                             r.stepPanel(dy > 0f)
                         }
                     }
@@ -282,27 +274,24 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
             },
         )
 
-        // Cabeçalho compacto escuro (como no protótipo: ← Nínive / Quadro 1 / 4).
-        val hudBg = Color(0xD9121722)
-        val hudFg = Color(0xFFF2F5FA)
-        val hudSoft = Color(0xFFA8B3C7)
+        // Cabeçalho compacto no tema do app (respeita contraste da barra de status no claro e no escuro).
         Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().background(hudBg)
+            Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .background(pal.page.copy(alpha = 0.96f))
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton({ r.exitFocus() }, modifier = Modifier.hint("Voltar à página inteira", shortcut = "Esc")) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar à página inteira", tint = hudFg)
-            }
+            Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar à página inteira", shortcut = "Esc") { r.exitFocus() }
             Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                Text(r.book.title, style = MaterialTheme.typography.titleSmall, color = hudFg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Quadro ${pf.panelIndex + 1} / $panelTotal · Página ${pf.page + 1}", style = MaterialTheme.typography.bodySmall, color = hudSoft, maxLines = 1)
+                Text("Quadro ${pf.panelIndex + 1} de $panelTotal", style = MaterialTheme.typography.titleSmall, color = pal.ink, maxLines = 1)
+                Text("Página ${pf.page + 1} de ${r.pageCount}", style = MaterialTheme.typography.bodySmall, color = pal.soft, maxLines = 1)
             }
             val firstBalloon = panel?.balloons?.firstOrNull()
             if (firstBalloon != null) {
-                IconButton(
+                FilledTonalButton(
                     onClick = {
+                        dismissTip()
                         val base = r.pageBaseRects[pf.page]
                         val vw = r.readerViewport.first
                         val vh = r.readerViewport.second
@@ -311,55 +300,74 @@ private fun BoxScope.PanelFocusLayer(r: ReaderState, pf: ReaderFocusState.PanelF
                         } else null
                         r.openBalloon(pf.page, firstBalloon, pf, origin)
                     },
-                    modifier = Modifier.hint("Ampliar balão", "Destaca o texto do balão deste quadro.", "B"),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.padding(end = 6.dp).hint("Ampliar falas", "Destaca o texto dos balões deste quadro.", "B"),
                 ) {
-                    Icon(Icons.Rounded.ChatBubbleOutline, "Ampliar balão", tint = hudFg)
+                    Icon(Icons.Rounded.ChatBubbleOutline, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Balão", style = MaterialTheme.typography.labelLarge)
                 }
-            }
-            IconButton({ r.exitFocus() }, modifier = Modifier.hint("Sair do foco", shortcut = "Esc")) {
-                Icon(Icons.Rounded.Close, "Sair do foco", tint = hudFg)
             }
         }
 
-        // Barra flutuante minimalista na base (< 1 / 4 > + botão recolher).
-        Row(
+        // Base minimalista: dica rápida na 1ª vez + barra < 1 / N > + botão página inteira.
+        Column(
             Modifier.align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(bottom = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                Modifier.shadow(10.dp, RoundedCornerShape(999.dp))
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xE8161C29))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton({ r.stepPanel(r.rightToLeft) }, modifier = Modifier.size(40.dp).hint("Quadro anterior", shortcut = "←")) {
-                    Icon(Icons.AutoMirrored.Rounded.NavigateBefore, "Quadro anterior", tint = hudFg)
+            AnimatedVisibility(showTip, enter = fadeIn(), exit = fadeOut()) {
+                val msg = if (panel?.balloons?.isNotEmpty() == true) {
+                    "Deslize para mudar de quadro · Toque em um balão para ler maior"
+                } else {
+                    "Deslize para mudar de quadro · Toque no centro para sair"
                 }
                 Text(
-                    "${pf.panelIndex + 1} / $panelTotal",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = hudFg,
-                    modifier = Modifier.padding(horizontal = 10.dp),
+                    msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xCC111622))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
-                IconButton({ r.stepPanel(!r.rightToLeft) }, modifier = Modifier.size(40.dp).hint("Próximo quadro", shortcut = "→")) {
-                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, "Próximo quadro", tint = hudFg)
-                }
             }
-            IconButton(
-                onClick = { r.exitFocus() },
-                modifier = Modifier.size(44.dp)
-                    .shadow(10.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color(0xE8161C29))
-                    .border(1.dp, Color(0x33FFFFFF), CircleShape)
-                    .hint("Página inteira", "Recolhe a câmera para ver a página completa.", "Esc"),
-            ) {
-                Icon(Icons.Rounded.ZoomOut, "Página inteira", tint = hudFg)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.shadow(10.dp, RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(pal.card)
+                        .border(1.dp, pal.line, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton({ dismissTip(); r.stepPanel(r.rightToLeft) }, modifier = Modifier.size(40.dp).hint("Quadro anterior", shortcut = "←")) {
+                        Icon(Icons.AutoMirrored.Rounded.NavigateBefore, "Quadro anterior", tint = pal.ink)
+                    }
+                    Text(
+                        "${pf.panelIndex + 1} / $panelTotal",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = pal.ink,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                    )
+                    IconButton({ dismissTip(); r.stepPanel(!r.rightToLeft) }, modifier = Modifier.size(40.dp).hint("Próximo quadro", shortcut = "→")) {
+                        Icon(Icons.AutoMirrored.Rounded.NavigateNext, "Próximo quadro", tint = pal.ink)
+                    }
+                }
+                IconButton(
+                    onClick = { r.exitFocus() },
+                    modifier = Modifier.size(44.dp)
+                        .shadow(10.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(pal.card)
+                        .border(1.dp, pal.line, CircleShape)
+                        .hint("Página inteira", "Recolhe a câmera para ver a página completa.", "Esc"),
+                ) {
+                    Icon(Icons.Rounded.ZoomOut, "Página inteira", tint = pal.ink)
+                }
             }
         }
     }
@@ -373,7 +381,6 @@ private fun BoxScope.BalloonOverlayLayer(r: ReaderState, overlay: ReaderFocusSta
     val balloonIdx = remember(allBalloons, overlay.balloon.id) { allBalloons.indexOfFirst { it.id == overlay.balloon.id }.coerceAtLeast(0) }
     val fromPanel = overlay.returnState is ReaderFocusState.PanelFocus
 
-    // Animação Hero (Shared-Bounds): nasce na posição do balão na tela e expande com mola suave.
     var revealed by remember(overlay.balloon.id) { mutableStateOf(false) }
     LaunchedEffect(overlay.balloon.id) { revealed = true }
     val progress by animateFloatAsState(
@@ -384,7 +391,7 @@ private fun BoxScope.BalloonOverlayLayer(r: ReaderState, overlay: ReaderFocusSta
 
     val vw = r.readerViewport.first.takeIf { it > 0f } ?: with(d) { 400.dp.toPx() }
     val vh = r.readerViewport.second.takeIf { it > 0f } ?: with(d) { 700.dp.toPx() }
-    val topHudPx = with(d) { 78.dp.toPx() }
+    val topHudPx = with(d) { 80.dp.toPx() }
     val bottomHudPx = with(d) { 96.dp.toPx() }
 
     val (cw, ch) = r.balloonCropSize.let { (w, h) ->
@@ -427,16 +434,13 @@ private fun BoxScope.BalloonOverlayLayer(r: ReaderState, overlay: ReaderFocusSta
 
     val swipePx = with(d) { 48.dp.toPx() }
     val shape = RoundedCornerShape(18.dp)
-    val cardBorder = if (fromPanel) Color(0xCC7AD7F0) else Color(0xF2FFFFFF)
-    val hudBg = Color(0xE0121722)
-    val hudFg = Color(0xFFF2F5FA)
-    val hudSoft = Color(0xFFA8B3C7)
+    val cardBorder = if (fromPanel) pal.accent.copy(alpha = 0.85f) else Color.White
 
     Box(Modifier.fillMaxSize()) {
-        // Scrim escurecido: tocar fora fecha o destaque do balão.
+        // Scrim escurecido: tocar fora fecha o balão imediatamente.
         Box(
             Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.58f * progress))
+                .background(Color.Black.copy(alpha = 0.62f * progress))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -484,99 +488,70 @@ private fun BoxScope.BalloonOverlayLayer(r: ReaderState, overlay: ReaderFocusSta
             }
         }
 
-        // Etiqueta discreta "Balão Ampliado" quando vindo do modo Quadro em Foco (como no protótipo 3).
-        if (fromPanel && progress > 0.7f) {
-            Row(
-                Modifier
-                    .offset { IntOffset((curL + curW - with(d) { 142.dp.toPx() }).coerceAtLeast(with(d) { 12.dp.toPx() }).roundToInt(), (curT + curH + with(d) { 8.dp.toPx() }).roundToInt()) }
-                    .shadow(8.dp, RoundedCornerShape(999.dp))
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xE6222B3B))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(Icons.Rounded.ZoomIn, null, Modifier.size(14.dp), tint = hudFg)
-                Text("Balão Ampliado", style = MaterialTheme.typography.labelSmall, color = hudFg)
-            }
-        }
-
-        // Cabeçalho superior com A- / A+, TTS opcional (quando houver OCR) e Fechar.
+        // Cabeçalho limpo no tema do app (sem botão X duplicado — ← já volta e tocar fora fecha).
         Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().background(hudBg)
+            Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .background(pal.page.copy(alpha = 0.96f))
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton({ r.exitBalloon() }, modifier = Modifier.hint("Fechar balão", shortcut = "Esc")) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Fechar balão", tint = hudFg)
-            }
+            Tool(Icons.AutoMirrored.Rounded.ArrowBack, if (fromPanel) "Voltar ao quadro" else "Fechar balão", shortcut = "Esc") { r.exitBalloon() }
             Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                Text(r.book.title, style = MaterialTheme.typography.titleSmall, color = hudFg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = if (fromPanel) "Zoom do balão · Texto ampliado" else "Página ${overlay.page + 1} / ${r.pageCount}"
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = hudSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (allBalloons.size > 1) "Balão ${balloonIdx + 1} de ${allBalloons.size}" else "Balão ampliado",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = pal.ink,
+                    maxLines = 1,
+                )
+                Text("Toque fora para fechar", style = MaterialTheme.typography.bodySmall, color = pal.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
                 Modifier.clip(RoundedCornerShape(8.dp))
                     .clickable(enabled = overlay.extraScale > 0.76f) { r.adjustBalloonScale(-0.15f) }
-                    .hint("Diminuir balão", shortcut = "-")
+                    .hint("Diminuir", shortcut = "-")
                     .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) { Text("A−", style = MaterialTheme.typography.labelLarge, color = if (overlay.extraScale > 0.76f) hudFg else hudSoft, fontWeight = FontWeight.SemiBold) }
+            ) { Text("A−", style = MaterialTheme.typography.labelLarge, color = if (overlay.extraScale > 0.76f) pal.ink else pal.soft.copy(alpha = 0.45f), fontWeight = FontWeight.SemiBold) }
             Box(
                 Modifier.clip(RoundedCornerShape(8.dp))
                     .clickable(enabled = overlay.extraScale < 1.64f) { r.adjustBalloonScale(+0.15f) }
-                    .hint("Aumentar balão", shortcut = "+")
+                    .hint("Aumentar", shortcut = "+")
                     .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) { Text("A+", style = MaterialTheme.typography.labelLarge, color = if (overlay.extraScale < 1.64f) hudFg else hudSoft, fontWeight = FontWeight.SemiBold) }
+            ) { Text("A+", style = MaterialTheme.typography.labelLarge, color = if (overlay.extraScale < 1.64f) pal.ink else pal.soft.copy(alpha = 0.45f), fontWeight = FontWeight.SemiBold) }
             val ocr = overlay.balloon.ocrText?.takeIf { it.isNotBlank() }
             if (ocr != null && r.app.platform.canSpeak) {
-                IconButton({ r.app.platform.speakText(ocr) }, modifier = Modifier.hint("Ouvir fala", "Lê o texto do balão em voz alta.")) {
-                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Ouvir fala", tint = hudFg)
-                }
-            }
-            IconButton({ r.exitBalloon() }, modifier = Modifier.hint("Fechar", shortcut = "Esc")) {
-                Icon(Icons.Rounded.Close, "Fechar", tint = hudFg)
+                Tool(Icons.AutoMirrored.Rounded.VolumeUp, "Ouvir fala", "Lê o texto do balão em voz alta.") { r.app.platform.speakText(ocr) }
             }
         }
 
-        // Controles rápidos na base para alternar entre balões ou voltar ao quadro / página inteira.
+        // Controle simples na base: navegação < 1 / N > entre falas (quando houver mais de uma) + fechar.
         Row(
             Modifier.align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(bottom = 18.dp)
                 .shadow(10.dp, RoundedCornerShape(999.dp))
                 .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xEB161C29))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                .background(pal.card)
+                .border(1.dp, pal.line, RoundedCornerShape(999.dp))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (allBalloons.size > 1) {
                 IconButton({ r.stepBalloon(r.rightToLeft) }, modifier = Modifier.size(40.dp).hint("Balão anterior", shortcut = "←")) {
-                    Icon(Icons.AutoMirrored.Rounded.NavigateBefore, "Balão anterior", tint = hudFg)
+                    Icon(Icons.AutoMirrored.Rounded.NavigateBefore, "Balão anterior", tint = pal.ink)
                 }
                 Text(
                     "${balloonIdx + 1} / ${allBalloons.size}",
                     style = MaterialTheme.typography.labelLarge,
-                    color = hudFg,
+                    color = pal.ink,
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
                 IconButton({ r.stepBalloon(!r.rightToLeft) }, modifier = Modifier.size(40.dp).hint("Próximo balão", shortcut = "→")) {
-                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, "Próximo balão", tint = hudFg)
+                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, "Próximo balão", tint = pal.ink)
                 }
             }
-            if (fromPanel) {
-                IconButton({ r.exitBalloon() }, modifier = Modifier.size(40.dp).hint("Voltar ao quadro")) {
-                    Icon(Icons.Rounded.CropFree, "Voltar ao quadro", tint = hudFg)
-                }
-                IconButton({ r.exitFocus() }, modifier = Modifier.size(40.dp).hint("Voltar à página inteira")) {
-                    Icon(Icons.Rounded.Close, "Página inteira", tint = hudFg)
-                }
-            } else {
-                IconButton({ r.exitBalloon() }, modifier = Modifier.size(40.dp).hint("Fechar", shortcut = "Esc")) {
-                    Icon(Icons.Rounded.Close, "Fechar", tint = hudFg)
-                }
+            IconButton({ r.exitBalloon() }, modifier = Modifier.size(40.dp).hint("Fechar", shortcut = "Esc")) {
+                Icon(Icons.Rounded.Close, "Fechar", tint = pal.ink)
             }
         }
     }

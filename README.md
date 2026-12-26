@@ -108,6 +108,11 @@ Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No 
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
 
+## Novidades da 1.1.1
+
+- **Detecção de quadros e balões por IA embutida (100% offline)**: agora o Nínive já traz empacotado o modelo leve `YOLOv13n` (`ninive_layout.onnx`, 9,7 MB, licença Apache-2.0) treinado em HQs, BD e mangás, detectando quadros com calhas coloridas, balões cruzando bordas, quadros encaixados (*inset*) e páginas duplas (divididas em esquerda/direita), mantendo o detector heurístico aprimorado como fallback.
+- **Uso bem mais simples e direto**: o botão no topo do leitor de quadrinhos (`Ler quadro a quadro`) amplia o 1º quadro em um único toque, sem menu complexo; dentro do quadro, o botão **Balão** e o toque direto sobre as falas ampliam o texto com cabeçalho no tema do app (corrigindo o contraste da barra de status no Android) e sem botões duplicados. Resposta de toque mais rápida (`180 ms`) e ampliação direta de balões também em páginas *splash*.
+
 ## Novidades da 1.1.0
 
 - **Quadrinhos (CBZ, CBR, CB7 e CBT) — Leitura quadro a quadro**: toque em qualquer quadro da página para ampliar com animação suave de câmera e escurecimento do restante da página. Avance ou volte na ordem de leitura (ocidental ou mangá) deslizando, tocando nas laterais ou pela barra flutuante `< 1 / N >`; toque no centro ou faça pinça para retornar à página inteira.
@@ -177,6 +182,7 @@ Android não aceita atualizar o app instalado.
 ## Licença
 
 [GNU AGPL-3.0 ou posterior](LICENSE), a mesma do MuPDF, que o Nínive usa. Também usa DjVuLibre (GPL), Ghostscript (AGPL),
+ONNX Runtime (MIT), modelo de detecção de quadros e balões [`YOLOv13n`](https://huggingface.co/Gunnm92/comic-panel-bubble-detection-yolo13n) (Apache-2.0),
 Apache POI, Commons Compress, junrar e XZ for Java.
 
 Desenvolvido por **Antônio Rafael** — A&R Software Development.

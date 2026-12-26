@@ -36,9 +36,27 @@ class AndroidOnnxRunner(private val context: Context) : OnnxSessionRunner {
     override val modelTag: String
         get() = when {
             externalModelFile.isFile -> "onnx-ext-${externalModelFile.length()}"
-            hasAssetModel -> "onnx-asset-v1"
+            hasAssetModel -> "onnx-yolo13n-v1"
             else -> "onnx-none"
         }
+
+    private fun extractAssetModel(): File? {
+        val cached = File(context.cacheDir, "models/ninive_layout_yolo13n_v1.onnx")
+        val assetLen = runCatching { context.assets.openFd(MODEL_REL_PATH).use { it.length } }.getOrDefault(-1L)
+        if (cached.isFile && cached.length() > 100_000L && (assetLen <= 0L || cached.length() == assetLen)) return cached
+        return runCatching {
+            cached.parentFile?.mkdirs()
+            val tmp = File(cached.parentFile, ".ninive_layout.tmp")
+            context.assets.open(MODEL_REL_PATH).use { input ->
+                tmp.outputStream().buffered().use { output -> input.copyTo(output, 128 * 1024) }
+            }
+            if (!tmp.renameTo(cached)) {
+                tmp.copyTo(cached, overwrite = true)
+                tmp.delete()
+            }
+            cached
+        }.getOrNull()
+    }
 
     private fun ensureSession(): OrtSession? {
         session?.let { return it }
@@ -49,8 +67,9 @@ class AndroidOnnxRunner(private val context: Context) : OnnxSessionRunner {
             runCatching { addXnnpack(mapOf("intra_op_num_threads" to "3")) }
         }
         val created = runCatching {
-            if (externalModelFile.isFile) {
-                env.createSession(externalModelFile.absolutePath, opts)
+            val file = if (externalModelFile.isFile) externalModelFile else extractAssetModel()
+            if (file != null && file.isFile) {
+                env.createSession(file.absolutePath, opts)
             } else {
                 val bytes = context.assets.open(MODEL_REL_PATH).use { it.readBytes() }
                 env.createSession(bytes, opts)

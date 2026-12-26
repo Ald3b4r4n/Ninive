@@ -75,6 +75,7 @@ private var draft by mutableStateOf<Draft?>(null)
 private var areaWidth = 1f
 private var lastTurn = 0L
 private const val DOUBLE_TAP_WAIT = 320L
+private const val COMIC_TAP_WAIT = 180L
 
 @Composable
 fun ReaderScreen(r: ReaderState) {
@@ -647,7 +648,7 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float, pageW: Float, pageH: F
                     val turn = r.mode != ViewMode.SCROLL && (x < 0.28f || x > 0.72f)
                     val taps = r.doubleTaps
                     r.scope.launch {
-                        delay(DOUBLE_TAP_WAIT)
+                        delay(COMIC_TAP_WAIT)
                         if (r.doubleTaps != taps || r.inComicFocus || r.zoom > 1.01f) return@launch
                         val layout = r.requireComicLayout(p)
                         if (comicFocus == ComicFocusMode.BALLOON && layout != null) {
@@ -657,11 +658,21 @@ private fun Overlay(r: ReaderState, p: Int, scale: Float, pageW: Float, pageH: F
                                 r.openBalloon(p, bHit, ReaderFocusState.FullPage, balloonOriginInScreen(bHit.bounds))
                                 return@launch
                             }
-                        } else if (comicFocus == ComicFocusMode.GUIDED && layout != null && layout.hasGuidedPanels) {
-                            val pIdx = ComicCameraMath.hitTestPanel(layout.panels, nx, ny)
-                            if (pIdx != null) {
-                                r.enterPanelFocus(p, pIdx)
-                                return@launch
+                        } else if (comicFocus == ComicFocusMode.GUIDED && layout != null) {
+                            if (layout.hasGuidedPanels) {
+                                val pIdx = ComicCameraMath.hitTestPanel(layout.panels, nx, ny)
+                                if (pIdx != null) {
+                                    r.enterPanelFocus(p, pIdx)
+                                    return@launch
+                                }
+                            } else {
+                                // Página splash sem sub-quadros: tocar direto em um balão já amplia a fala.
+                                val tol = if (touch) 0.032f else 0.016f
+                                val bHit = ComicCameraMath.hitTestBalloon(layout.allBalloons(), nx, ny, tol, tol)
+                                if (bHit != null) {
+                                    r.openBalloon(p, bHit, ReaderFocusState.FullPage, balloonOriginInScreen(bHit.bounds))
+                                    return@launch
+                                }
                             }
                         }
                         if (turn) r.turn((x > 0.5f) != r.rightToLeft) else if (touch) r.bars = !r.bars
@@ -880,7 +891,7 @@ private fun BoxScope.Bars(r: ReaderState, settings: Settings) {
             }
             val mark = r.marked()
             Tool(if (mark != null) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (mark != null) "Tirar marcador" else "Marcar esta página", "Guarda a página para voltar depois.", "Ctrl+D", selected = mark != null) { r.toggleMark() }
-            if (r.comicGuidedAvailable) ComicModeMenu(r, settings)
+            if (r.comicGuidedAvailable) ComicModeButton(r, settings)
             ViewMenu(r, settings)
             if (r.editable) Tool(Icons.Rounded.Edit, if (r.editing) "Fechar ferramentas" else "Editar PDF", "Marcar, escrever, desenhar, assinar, preencher, corrigir texto e organizar páginas.", selected = r.editing) { r.toggleEditing() }
             MoreMenu(r)
@@ -945,10 +956,25 @@ private fun ViewMenu(r: ReaderState, settings: Settings) {
                     }
                 }
                 if (r.comicGuidedAvailable) {
-                    Text("Foco em quadrinhos", style = MaterialTheme.typography.labelLarge, color = pal.soft)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ComicFocusMode.entries.forEach { m ->
-                            FilterChip(settings.comicFocus == m, { r.setComicFocusMode(m) }, { Text(m.label) })
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .clickable { r.setComicFocusMode(if (settings.comicFocus == ComicFocusMode.OFF) ComicFocusMode.GUIDED else ComicFocusMode.OFF) }
+                            .padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Ampliar quadros ao tocar", style = MaterialTheme.typography.bodyMedium)
+                            Text("Toque em um quadro para ampliar; toque em um balão para ler maior.", style = MaterialTheme.typography.bodySmall, color = pal.soft)
+                        }
+                        Switch(settings.comicFocus != ComicFocusMode.OFF, { on ->
+                            r.setComicFocusMode(if (on) ComicFocusMode.GUIDED else ComicFocusMode.OFF)
+                        })
+                    }
+                    if (settings.comicFocus != ComicFocusMode.OFF) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(ComicFocusMode.GUIDED, ComicFocusMode.BALLOON).forEach { m ->
+                                FilterChip(settings.comicFocus == m, { r.setComicFocusMode(m) }, { Text(m.label) })
+                            }
                         }
                     }
                 }

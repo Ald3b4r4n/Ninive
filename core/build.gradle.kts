@@ -34,6 +34,8 @@ tasks.test {
     val natives = rootProject.file("native/windows").absolutePath
     systemProperty("java.library.path", natives)
     systemProperty("ninive.samples", providers.gradleProperty("ninive.samples").orElse(rootProject.file(".work/samples").absolutePath).get())
+    providers.gradleProperty("ninive.auditCbz").orNull?.let { systemProperty("ninive.auditCbz", it) }
+    providers.gradleProperty("ninive.auditOut").orNull?.let { systemProperty("ninive.auditOut", it) }
     maxHeapSize = "2g"
     testLogging {
         events("passed", "failed", "skipped")

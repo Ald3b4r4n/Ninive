@@ -35,9 +35,26 @@ class DesktopOnnxRunner(private val dataDir: File = Paths.dataDir) : OnnxSession
     override val modelTag: String
         get() = when {
             externalModelFile.isFile -> "onnx-ext-${externalModelFile.length()}"
-            hasResourceModel -> "onnx-res-v1"
+            hasResourceModel -> "onnx-yolo13n-v1"
             else -> "onnx-none"
         }
+
+    private fun extractResourceModel(): File? {
+        val cached = File(Paths.cacheDir, "models/ninive_layout_yolo13n_v1.onnx")
+        if (cached.isFile && cached.length() > 100_000L) return cached
+        return runCatching {
+            cached.parentFile?.mkdirs()
+            val tmp = File(cached.parentFile, ".ninive_layout.tmp")
+            DesktopOnnxRunner::class.java.getResourceAsStream("/$MODEL_REL_PATH")?.use { input ->
+                tmp.outputStream().buffered().use { output -> input.copyTo(output, 128 * 1024) }
+            } ?: return null
+            if (!tmp.renameTo(cached)) {
+                tmp.copyTo(cached, overwrite = true)
+                tmp.delete()
+            }
+            cached
+        }.getOrNull()
+    }
 
     private fun ensureSession(): OrtSession? {
         session?.let { return it }
@@ -47,8 +64,9 @@ class DesktopOnnxRunner(private val dataDir: File = Paths.dataDir) : OnnxSession
             setIntraOpNumThreads(minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(2)))
         }
         val created = runCatching {
-            if (externalModelFile.isFile) {
-                env.createSession(externalModelFile.absolutePath, opts)
+            val file = if (externalModelFile.isFile) externalModelFile else extractResourceModel()
+            if (file != null && file.isFile) {
+                env.createSession(file.absolutePath, opts)
             } else {
                 val bytes = DesktopOnnxRunner::class.java.getResourceAsStream("/$MODEL_REL_PATH")?.use { it.readBytes() }
                     ?: return null
