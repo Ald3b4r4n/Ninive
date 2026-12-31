@@ -47,7 +47,19 @@ val generateVersion = tasks.register("generateVersion") {
 sourceSets["main"].kotlin.srcDir(generateVersion)
 
 // Bibliotecas nativas (native/windows) vão para app\resources da instalação.
+val buildBrowser = tasks.register<Exec>("buildBrowser") {
+    inputs.dir("browser")
+    outputs.dir(layout.buildDirectory.dir("browser/out"))
+    commandLine("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file("browser/build.ps1"))
+}
+tasks.withType<JavaExec>().configureEach {
+    if (name == "run") {
+        dependsOn(buildBrowser)
+        systemProperty("ninive.browser", file("build/browser/out").absolutePath)
+    }
+}
 val stageNatives = tasks.register<Sync>("stageNatives") {
+    from(buildBrowser)
     from(rootProject.file("native/windows")) { include("*.dll") }
     into(layout.buildDirectory.dir("natives/windows-x64"))
 }

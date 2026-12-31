@@ -196,6 +196,7 @@ class MainActivity : ComponentActivity() {
             assets.open(name).use { BitmapFactory.decodeStream(it).asImageBitmap() }
         }.getOrNull()
 
+        override fun browse(app: AppState, url: String) = showOnline(app, url)
         override val updateDir: File get() = File(cacheDir, "updates").apply { mkdirs() }
 
         override fun pickUpdateAsset(release: ReleaseInfo): ReleaseAsset? = release.asset { it.endsWith(".apk") }

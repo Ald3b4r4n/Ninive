@@ -1,0 +1,72 @@
+﻿using System;
+using System.IO;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+class Online : Form {
+    readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
+    readonly ToolStripLabel address = new ToolStripLabel();
+    readonly string[] blocked;
+    bool Block(string url) {
+        Uri uri;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out uri)) return true;
+        var host = uri.Host.TrimEnd('.');
+        return Array.Exists(blocked, d => host == d || host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase));
+    }
+    Online(string url, string[] domains) {
+        blocked = domains;
+        Text = "Nínive · Fontes online";
+        Width = 1100; Height = 820;
+        var bar = new ToolStrip();
+        bar.Items.Add("Voltar", null, (s,e) => { if (view.CanGoBack) view.GoBack(); });
+        bar.Items.Add("Recarregar", null, (s,e) => view.Reload());
+        bar.Items.Add("Downloads", null, (s,e) => view.CoreWebView2.OpenDefaultDownloadDialog());
+        bar.Items.Add(address);
+        bar.Enabled = false;
+        Controls.Add(view); Controls.Add(bar);
+        Shown += async (s,e) => {
+            try {
+                var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ninive", "WebView");
+                await view.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, profile));
+                var web = view.CoreWebView2;
+                web.Settings.IsWebMessageEnabled = false;
+                web.PermissionRequested += (_,a) => a.State = CoreWebView2PermissionState.Deny;
+                web.NavigationStarting += (_,a) => a.Cancel = !a.Uri.StartsWith("https://") || Block(a.Uri);
+                web.SourceChanged += (_,a) => address.Text = web.Source.Replace("&","&&");
+                web.NewWindowRequested += (_,a) => {
+                    a.Handled = true;
+                    if (a.IsUserInitiated && a.Uri.StartsWith("https://") && !Block(a.Uri)) web.Navigate(a.Uri);
+                };
+                web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+                web.WebResourceRequested += (_,a) => {
+                    if (Block(a.Request.Uri)) a.Response = web.Environment.CreateWebResourceResponse(null,403,"Blocked","");
+                };
+                web.DownloadStarting += async (_,a) => {
+                    var deferral = a.GetDeferral();
+                    try {
+                    await System.Threading.Tasks.Task.Yield();
+                    var op = a.DownloadOperation;
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(a.ResultFilePath, @"(?i)\.(pdf|epub|cbz|cbr|cb7|cbt|mobi|djvu)$")) {
+                        a.Cancel = true; MessageBox.Show("Formato de download não suportado."); return;
+                    }
+                    if (MessageBox.Show("Baixar " + Path.GetFileName(a.ResultFilePath) + "?", Text, MessageBoxButtons.YesNo) != DialogResult.Yes) {
+                        a.Cancel = true; return;
+                    }
+                    op.StateChanged += (sender,args) => {
+                        if (op.State == CoreWebView2DownloadState.Completed) {
+                            Console.WriteLine(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(op.ResultFilePath)));
+                        }
+                    };
+                    } finally { deferral.Complete(); }
+                };
+                bar.Enabled = true;
+                web.Navigate(url);
+            } catch (Exception ex) { MessageBox.Show(ex.Message, Text); Close(); }
+        };
+    }
+    [STAThread] static void Main(string[] args) {
+        Application.EnableVisualStyles();
+        Application.Run(new Online(args[0], args[1].Split(',')));
+    }
+}

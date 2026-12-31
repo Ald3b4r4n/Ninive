@@ -19,6 +19,7 @@ interface Platform {
 
     /** Onde gravar um arquivo novo. No Android, uma pasta visível, sem perguntar. */
     suspend fun pickSave(title: String, suggested: String): File?
+    fun browse(app: AppState, url: String)
     fun reveal(file: File)
     fun copyText(text: String)
     fun share(file: File) {}

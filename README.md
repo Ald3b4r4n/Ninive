@@ -79,6 +79,14 @@ O nome vem da biblioteca de Assurbanipal, em Nínive, uma das primeiras grandes 
 Todo botão tem uma **explicação ao passar o mouse** (pode ser desligada nos ajustes). A tela **Sobre** procura atualizações no
 GitHub Releases: baixa, confere o SHA-256 (e, no Android, o pacote e a assinatura) e abre o instalador.
 
+## Fontes online
+
+Em **Adicionar → Fontes online**, escolha Nozomanu Fushi, Comix, SóQuadrinhos (Marvel) ou o Almanaque da Mônica no Internet Archive. A navegação usa o WebView do Android ou uma janela do Nínive com o Microsoft Edge WebView2 Runtime no Windows.
+
+Para ler offline, use o download oferecido pelo site e confirme a transferência. Mantenha a janela aberta até terminar. O Nínive importa arquivos PDF, EPUB, CBZ, CBR, CB7, CBT, MOBI e DJVU. Páginas que só oferecem leitura online não são convertidas em arquivos. No Windows, o botão **Downloads** mostra as transferências e o leitor de PDF permite salvar uma cópia.
+
+O filtro local bloqueia domínios conhecidos de publicidade e limita pop-ups. Anúncios hospedados pelo próprio site ainda podem aparecer. Ao abrir uma fonte, você se conecta diretamente ao site e ele pode usar cookies.
+
 ## Formatos
 
 | Tipo | Formatos | Observações |
@@ -104,9 +112,15 @@ Cada [release](https://github.com/Ald3b4r4n/Ninive/releases) traz:
 | `Ninive-x.y.z-windows-portable.zip` | Versão portátil (dados na própria pasta, sem atualização automática) |
 | `SHA256SUMS.txt` | Somas para conferir os arquivos |
 
-Os pacotes do Windows já trazem o Java; não é preciso instalar mais nada. No Android, permita o **acesso a todos os arquivos**
+Os pacotes do Windows já trazem o Java. As fontes online usam o WebView2 Runtime. No Android, permita o **acesso a todos os arquivos**
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
+
+## Novidades da 1.1.4
+
+- Acesse as quatro fontes em **Adicionar → Fontes online**, com filtro de anúncios e pop-ups.
+- Importe downloads compatíveis para ler offline. A disponibilidade depende de cada site.
+- No Windows, a navegação requer o Microsoft Edge WebView2 Runtime.
 
 ## Novidades da 1.1.3
 

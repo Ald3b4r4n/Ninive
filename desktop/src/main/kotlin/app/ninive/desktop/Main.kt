@@ -33,7 +33,9 @@ import app.ninive.core.comic.OnnxPageLayoutDetector
 import app.ninive.core.comic.PageLayoutDetector
 import app.ninive.ui.AppState
 import app.ninive.ui.NiniveApp
+import kotlinx.coroutines.launch
 import app.ninive.ui.Platform
+import app.ninive.ui.adDomains
 import app.ninive.ui.SettingsStore
 import app.ninive.ui.multi
 import java.awt.FileDialog
@@ -247,6 +249,27 @@ class DesktopPlatform(private val onnxRunner: DesktopOnnxRunner = DesktopOnnxRun
         DesktopPlatform::class.java.getResourceAsStream("/$name")?.use { Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap() }
     }.getOrNull()
 
+    override fun browse(app: AppState, url: String) {
+        app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val exe = (System.getProperty("java.library.path").split(File.pathSeparator) +
+                    listOfNotNull(System.getProperty("ninive.browser")))
+                    .map { File(it, "Online.exe") }.first { it.isFile }
+                val process = ProcessBuilder(exe.absolutePath, url, adDomains.joinToString(",")).start()
+                try {
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            val file = File(String(java.util.Base64.getDecoder().decode(line), Charsets.UTF_8))
+                            app.scope.launch { if (file.isFile) app.openFiles(listOf(file)) }
+                        }
+                    }
+                    check(process.waitFor() == 0)
+                } finally { process.destroy() }
+            } catch (e: Exception) {
+                app.scope.launch { app.message("Falha ao abrir fontes online. Verifique o WebView2.") }
+            }
+        }
+    }
     override val updateDir: File get() = File(Paths.cacheDir, "atualizacao").apply { mkdirs() }
 
     override fun pickUpdateAsset(release: ReleaseInfo): ReleaseAsset? =

@@ -254,6 +254,8 @@ private fun shelves(books: List<Book>, s: Settings): List<Shelf> {
 
 @Composable
 private fun TopBar(app: AppState, settings: Settings, wide: Boolean) {
+    var online by remember { mutableStateOf(false) }
+    if (online) OnlineSources(app) { online = false }
     var searching by remember { mutableStateOf(false) }
     val field = searching || app.query.isNotEmpty()
     Row(Modifier.fillMaxWidth().padding(start = if (wide) 28.dp else 16.dp, end = if (wide) 20.dp else 8.dp, top = if (wide) 20.dp else 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -300,6 +302,7 @@ private fun TopBar(app: AppState, settings: Settings, wide: Boolean) {
                 Tool(Icons.Rounded.Add, "Adicionar", tint = pal.accent) { open = true }
             }
             DropdownMenu(open, { open = false }) {
+                DropdownMenuItem({ MenuText("Fontes online", "Ler e baixar quadrinhos") }, { open = false; online = true }, leadingIcon = { Icon(Icons.Rounded.Public, null) })
                 DropdownMenuItem({ MenuText("Pasta…", "Acompanha a pasta: o que entrar nela aparece aqui") }, { open = false; app.addFolder() }, leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) })
                 DropdownMenuItem({ MenuText("Arquivos…", "Só os que você escolher") }, { open = false; app.addFiles() }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.NoteAdd, null) })
                 DropdownMenuItem({ MenuText("Procurar novidades", "Olha de novo as pastas da biblioteca") }, { open = false; app.library.rescan() }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) })
