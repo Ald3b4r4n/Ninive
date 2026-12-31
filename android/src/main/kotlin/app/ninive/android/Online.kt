@@ -8,17 +8,17 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.*
 import android.widget.*
 import app.ninive.ui.AppState
-import app.ninive.ui.adDomains
+import app.ninive.core.blockOnlineHost
+import app.ninive.core.isComix
 import kotlinx.coroutines.*
 import java.io.File
 
-private fun blocked(uri: Uri): Boolean {
-    val host = uri.host?.lowercase()?.trimEnd('.') ?: return true
-    return uri.scheme != "https" || adDomains.any { host == it || host.endsWith(".$it") }
-}
-
 @Suppress("SetJavaScriptEnabled")
 fun MainActivity.showOnline(app: AppState, url: String) {
+    val comix = isComix(Uri.parse(url).host.orEmpty())
+    fun blocked(uri: Uri, navigation: Boolean = false, script: Boolean = false) =
+        uri.scheme != "https" || blockOnlineHost(uri.host.orEmpty(), comix, navigation, script)
+
     val dialog = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar)
     val web = WebView(this)
     val address = TextView(this).apply { maxLines = 2 }
@@ -45,6 +45,11 @@ fun MainActivity.showOnline(app: AppState, url: String) {
         }
     }
     web.settings.apply {
+        setSupportZoom(true)
+        builtInZoomControls = true
+        displayZoomControls = false
+        useWideViewPort = true
+        loadWithOverviewMode = true
         allowFileAccess = false
         allowContentAccess = false
         javaScriptEnabled = true
@@ -52,9 +57,23 @@ fun MainActivity.showOnline(app: AppState, url: String) {
         javaScriptCanOpenWindowsAutomatically = false
     }
     web.webViewClient = object : WebViewClient() {
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = blocked(request.url)
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = blocked(request.url, navigation = request.isForMainFrame)
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            if (blocked(request.url)) WebResourceResponse("text/plain", "UTF-8", byteArrayOf().inputStream()) else null
+            if (blocked(request.url, request.isForMainFrame,
+                    request.requestHeaders["Sec-Fetch-Dest"] == "script" ||
+                        request.url.lastPathSegment.orEmpty().endsWith(".js", true)))
+                WebResourceResponse("text/plain", "UTF-8", byteArrayOf().inputStream()) else null
+        override fun onPageFinished(view: WebView, url: String) {
+            view.evaluateJavascript("""
+                (() => {
+                    const meta = document.querySelector("meta[name=viewport]");
+                    if (!meta) return;
+                    const options = meta.content.split(/[,;]/).filter(v =>
+                        !/^\s*(user-scalable|maximum-scale|minimum-scale)\s*=/i.test(v));
+                    meta.content = [...options, "user-scalable=yes", "maximum-scale=10"].join(",");
+                })()
+            """.trimIndent(), null)
+        }
         override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
             address.text = Uri.parse(url).host
         }

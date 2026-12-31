@@ -116,6 +116,12 @@ Os pacotes do Windows já trazem o Java. As fontes online usam o WebView2 Runtim
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
 
+## Novidades da 1.1.5
+
+- No Android, use dois dedos para ampliar ou reduzir as páginas das fontes online.
+- **Internet Archive Monica** mantém o acesso ao almanaque e ao PDF na mesma página. O atalho duplicado foi removido.
+- O filtro bloqueia os destinos de publicidade relatados. No Comix, a navegação fica restrita a comix.li e seus subdomínios. Imagens externas continuam permitidas, mas links e downloads que exigem navegar para outro domínio podem não abrir.
+
 ## Novidades da 1.1.4
 
 - Acesse as quatro fontes em **Adicionar → Fontes online**, com filtro de anúncios e pop-ups.

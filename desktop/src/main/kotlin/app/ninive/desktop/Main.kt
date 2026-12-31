@@ -35,7 +35,7 @@ import app.ninive.ui.AppState
 import app.ninive.ui.NiniveApp
 import kotlinx.coroutines.launch
 import app.ninive.ui.Platform
-import app.ninive.ui.adDomains
+import app.ninive.core.adDomains
 import app.ninive.ui.SettingsStore
 import app.ninive.ui.multi
 import java.awt.FileDialog

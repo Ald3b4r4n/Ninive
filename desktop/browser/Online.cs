@@ -8,14 +8,20 @@ class Online : Form {
     readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
     readonly ToolStripLabel address = new ToolStripLabel();
     readonly string[] blocked;
-    bool Block(string url) {
+    readonly bool comix;
+    static bool IsComix(string host) {
+        return host == "comix.li" || host.EndsWith(".comix.li", StringComparison.OrdinalIgnoreCase);
+    }
+    bool Block(string url, bool navigation = false, bool script = false) {
         Uri uri;
         if (!Uri.TryCreate(url, UriKind.Absolute, out uri)) return true;
         var host = uri.Host.TrimEnd('.');
+        if (comix && !IsComix(host) && (navigation || (script && host != "challenges.cloudflare.com"))) return true;
         return Array.Exists(blocked, d => host == d || host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase));
     }
     Online(string url, string[] domains) {
         blocked = domains;
+        comix = IsComix(new Uri(url).Host);
         Text = "Nínive · Fontes online";
         Width = 1100; Height = 820;
         var bar = new ToolStrip();
@@ -32,15 +38,15 @@ class Online : Form {
                 var web = view.CoreWebView2;
                 web.Settings.IsWebMessageEnabled = false;
                 web.PermissionRequested += (_,a) => a.State = CoreWebView2PermissionState.Deny;
-                web.NavigationStarting += (_,a) => a.Cancel = !a.Uri.StartsWith("https://") || Block(a.Uri);
+                web.NavigationStarting += (_,a) => a.Cancel = !a.Uri.StartsWith("https://") || Block(a.Uri, true);
                 web.SourceChanged += (_,a) => address.Text = web.Source.Replace("&","&&");
                 web.NewWindowRequested += (_,a) => {
                     a.Handled = true;
-                    if (a.IsUserInitiated && a.Uri.StartsWith("https://") && !Block(a.Uri)) web.Navigate(a.Uri);
+                    if (a.IsUserInitiated && a.Uri.StartsWith("https://") && !Block(a.Uri, true)) web.Navigate(a.Uri);
                 };
                 web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
                 web.WebResourceRequested += (_,a) => {
-                    if (Block(a.Request.Uri)) a.Response = web.Environment.CreateWebResourceResponse(null,403,"Blocked","");
+                    if (Block(a.Request.Uri, false, a.ResourceContext == CoreWebView2WebResourceContext.Script)) a.Response = web.Environment.CreateWebResourceResponse(null,403,"Blocked","");
                 };
                 web.DownloadStarting += async (_,a) => {
                     var deferral = a.GetDeferral();
