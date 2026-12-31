@@ -36,6 +36,7 @@ import app.ninive.ui.NiniveApp
 import kotlinx.coroutines.launch
 import app.ninive.ui.Platform
 import app.ninive.core.adDomains
+import app.ninive.core.OnlinePolicy
 import app.ninive.ui.SettingsStore
 import app.ninive.ui.multi
 import java.awt.FileDialog
@@ -255,7 +256,9 @@ class DesktopPlatform(private val onnxRunner: DesktopOnnxRunner = DesktopOnnxRun
                 val exe = (System.getProperty("java.library.path").split(File.pathSeparator) +
                     listOfNotNull(System.getProperty("ninive.browser")))
                     .map { File(it, "Online.exe") }.first { it.isFile }
-                val process = ProcessBuilder(exe.absolutePath, url, adDomains.joinToString(",")).start()
+                val policy = OnlinePolicy(java.net.URI(url).host)
+                val process = ProcessBuilder(exe.absolutePath, url, adDomains.joinToString(","),
+                    policy.pages.joinToString(","), policy.resources.joinToString(",")).start()
                 try {
                     process.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->

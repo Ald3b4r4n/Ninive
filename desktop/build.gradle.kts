@@ -49,6 +49,7 @@ sourceSets["main"].kotlin.srcDir(generateVersion)
 // Bibliotecas nativas (native/windows) vão para app\resources da instalação.
 val buildBrowser = tasks.register<Exec>("buildBrowser") {
     inputs.dir("browser")
+    inputs.file(rootProject.file("android/src/main/assets/ad-filter.js"))
     inputs.file(rootProject.file("android/src/main/assets/nozomanu.js"))
     inputs.file(rootProject.file("android/src/main/assets/online-reader.js"))
     outputs.dir(layout.buildDirectory.dir("browser/out"))

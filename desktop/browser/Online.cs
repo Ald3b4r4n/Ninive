@@ -8,20 +8,21 @@ class Online : Form {
     readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
     readonly ToolStripLabel address = new ToolStripLabel();
     readonly string[] blocked;
-    readonly bool comix;
-    static bool IsComix(string host) {
-        return host == "comix.li" || host.EndsWith(".comix.li", StringComparison.OrdinalIgnoreCase);
-    }
-    bool Block(string url, bool navigation = false, bool script = false) {
+    readonly string[] pages, resources;
+    bool Block(string url, bool navigation = false, bool active = false) {
         Uri uri;
         if (!Uri.TryCreate(url, UriKind.Absolute, out uri)) return true;
-        var host = uri.Host.TrimEnd('.');
-        if (comix && !IsComix(host) && (navigation || (script && host != "challenges.cloudflare.com"))) return true;
-        return Array.Exists(blocked, d => host == d || host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase));
+        if (uri.Scheme != "https") return navigation || (uri.Scheme != "data" && uri.Scheme != "blob" && uri.Scheme != "about");
+        var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+        if (Array.Exists(blocked, d => host == d || host.EndsWith("." + d, StringComparison.Ordinal))) return true;
+        if (!navigation && !active) return false;
+        return !Array.Exists(navigation ? pages : resources, rule => rule.StartsWith("*.")
+            ? host.EndsWith(rule.Substring(1), StringComparison.Ordinal) : host == rule);
     }
-    Online(string url, string[] domains) {
+    Online(string url, string[] domains, string[] pageHosts, string[] resourceHosts) {
         blocked = domains;
-        comix = IsComix(new Uri(url).Host);
+        pages = pageHosts;
+        resources = resourceHosts;
         Text = "Nínive · Fontes online";
         Width = 1100; Height = 820;
         var bar = new ToolStrip();
@@ -58,7 +59,11 @@ class Online : Form {
                         catch (InvalidOperationException) { /* Closed during navigation. */ }
                     };
                 }
+                using (var input = new StreamReader(typeof(Online).Assembly.GetManifestResourceStream("ad-filter.js")))
+                    await web.AddScriptToExecuteOnDocumentCreatedAsync(input.ReadToEnd());
                 web.Settings.IsWebMessageEnabled = false;
+                web.Settings.AreDefaultScriptDialogsEnabled = false;
+                web.FrameNavigationStarting += (_,a) => a.Cancel = Block(a.Uri, false, true);
                 web.PermissionRequested += (_,a) => a.State = CoreWebView2PermissionState.Deny;
                 web.NavigationStarting += (_,a) => a.Cancel = !a.Uri.StartsWith("https://") || Block(a.Uri, true);
                 web.SourceChanged += (_,a) => address.Text = web.Source.Replace("&","&&");
@@ -68,9 +73,14 @@ class Online : Form {
                 };
                 web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
                 web.WebResourceRequested += (_,a) => {
-                    if (Block(a.Request.Uri, false, a.ResourceContext == CoreWebView2WebResourceContext.Script)) a.Response = web.Environment.CreateWebResourceResponse(null,403,"Blocked","");
+                    var type = a.ResourceContext;
+                    bool active = type != CoreWebView2WebResourceContext.Image &&
+                        type != CoreWebView2WebResourceContext.Font && type != CoreWebView2WebResourceContext.Media &&
+                        type != CoreWebView2WebResourceContext.Stylesheet;
+                    if (Block(a.Request.Uri, false, active)) a.Response = web.Environment.CreateWebResourceResponse(null,403,"Blocked","");
                 };
                 web.DownloadStarting += async (_,a) => {
+                    if (Block(a.DownloadOperation.Uri, true)) { a.Cancel = true; return; }
                     var deferral = a.GetDeferral();
                     try {
                     await System.Threading.Tasks.Task.Yield();
@@ -95,6 +105,6 @@ class Online : Form {
     }
     [STAThread] static void Main(string[] args) {
         Application.EnableVisualStyles();
-        Application.Run(new Online(args[0], args[1].Split(',')));
+        Application.Run(new Online(args[0], args[1].Split(','), args[2].Split(','), args[3].Split(',')));
     }
 }

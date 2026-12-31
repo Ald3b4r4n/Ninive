@@ -116,6 +116,13 @@ Os pacotes do Windows já trazem o Java. As fontes online usam o WebView2 Runtim
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
 
+## Novidades da 1.1.8
+
+- As sete fontes online agora restringem redirecionamentos e pop-ups para impedir que anúncios substituam a página de leitura.
+- O filtro bloqueia novos domínios de publicidade e oculta banners e sobreposições conhecidos no Android e no Windows.
+
+A proteção pode impedir a abertura de links e downloads hospedados fora dos domínios permitidos. Anúncios servidos pelo próprio site ainda podem aparecer.
+
 ## Novidades da 1.1.7
 
 - Três novas fontes online em **Adicionar → Fontes online**. Agora são sete, incluindo MANGA MILLION, Comikey Brasil e Manhwa18 (18+).

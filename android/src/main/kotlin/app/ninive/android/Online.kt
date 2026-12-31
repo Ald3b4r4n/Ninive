@@ -8,16 +8,15 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.*
 import android.widget.*
 import app.ninive.ui.AppState
-import app.ninive.core.blockOnlineHost
-import app.ninive.core.isComix
+import app.ninive.core.OnlinePolicy
 import kotlinx.coroutines.*
 import java.io.File
 
 @Suppress("SetJavaScriptEnabled")
 fun MainActivity.showOnline(app: AppState, url: String) {
-    val comix = isComix(Uri.parse(url).host.orEmpty())
-    fun blocked(uri: Uri, navigation: Boolean = false, script: Boolean = false) =
-        uri.scheme != "https" || blockOnlineHost(uri.host.orEmpty(), comix, navigation, script)
+    val policy = OnlinePolicy(requireNotNull(Uri.parse(url).host))
+    fun blocked(uri: Uri, navigation: Boolean = false, active: Boolean = false) =
+        uri.scheme != "https" || policy.blocked(uri.host.orEmpty(), navigation, active)
 
     val dialog = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar)
     val web = WebView(this)
@@ -95,14 +94,30 @@ fun MainActivity.showOnline(app: AppState, url: String) {
         domStorageEnabled = true
         javaScriptCanOpenWindowsAutomatically = false
     }
+    CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
+    val adFilter = assets.open("ad-filter.js").bufferedReader().use { it.readText() }
     web.webViewClient = object : WebViewClient() {
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = blocked(request.url, navigation = request.isForMainFrame)
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            if (blocked(request.url, request.isForMainFrame,
-                    request.requestHeaders["Sec-Fetch-Dest"] == "script" ||
-                        request.url.lastPathSegment.orEmpty().endsWith(".js", true)))
-                WebResourceResponse("text/plain", "UTF-8", byteArrayOf().inputStream()) else null
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+            blocked(request.url, navigation = request.isForMainFrame, active = true)
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val dest = request.requestHeaders.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
+            val extension = request.url.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
+            val active = when (dest) {
+                "image", "font", "style", "audio", "video" -> false
+                null -> extension !in setOf("jpg","jpeg","png","gif","webp","avif","svg","woff","woff2","ttf","css") &&
+                    request.requestHeaders["Accept"]?.startsWith("image/") != true
+                else -> true
+            }
+            if (!blocked(request.url, request.isForMainFrame, active)) return null
+            return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), byteArrayOf().inputStream())
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            view.evaluateJavascript(adFilter, null)
+        }
         override fun onPageFinished(view: WebView, url: String) {
+            view.evaluateJavascript(adFilter, null)
             if (Uri.parse(url).host == origin && Uri.parse(url).scheme == "https") {
                 view.evaluateJavascript("window.niniveAutoResume = $firstOpen;\n$reader", null)
                 firstOpen = false
@@ -119,6 +134,11 @@ fun MainActivity.showOnline(app: AppState, url: String) {
         }
         override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
             val uri = Uri.parse(url)
+            if (blocked(uri, navigation = true)) {
+                view.stopLoading()
+                if (view.canGoBack()) view.goBack()
+                return
+            }
             val number = uri.lastPathSegment?.substringAfterLast("-chapter-", "")
             address.text = when {
                 !nozomanu || uri.host != "nozomanu-fushi.online" -> uri.host
@@ -130,7 +150,7 @@ fun MainActivity.showOnline(app: AppState, url: String) {
     web.setDownloadListener { link, agent, disposition, mime, _ ->
         val uri = Uri.parse(link)
         val name = URLUtil.guessFileName(link, disposition, mime).replace(Regex("[^\\p{L}\\p{N} ._()-]"), "_")
-        if (blocked(uri) || name.substringAfterLast('.').lowercase() !in
+        if (blocked(uri, navigation = true) || name.substringAfterLast('.').lowercase() !in
             setOf("pdf","epub","cbz","cbr","cb7","cbt","mobi","djvu")) {
             Toast.makeText(this, "Link ou formato de download não suportado", Toast.LENGTH_LONG).show()
         } else {
