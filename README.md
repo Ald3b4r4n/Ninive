@@ -116,6 +116,14 @@ Os pacotes do Windows já trazem o Java. As fontes online usam o WebView2 Runtim
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
 
+## Novidades da 1.1.6
+
+- No Nozomanu Fushi, a lista de capítulos mostra o que você já leu, o que está em andamento e quantos capítulos terminou.
+- Ao reabrir a fonte, você volta à última página e à posição em que parou. Use **Capítulos** para acessar a lista e **Continuar lendo** para retomar a leitura.
+- No Android, a barra de navegação ganhou atalhos para voltar, atualizar e fechar.
+
+O histórico começa nesta versão e fica salvo localmente em cada aparelho.
+
 ## Novidades da 1.1.5
 
 - No Android, use dois dedos para ampliar ou reduzir as páginas das fontes online.

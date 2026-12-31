@@ -26,6 +26,8 @@ class Online : Form {
         Width = 1100; Height = 820;
         var bar = new ToolStrip();
         bar.Items.Add("Voltar", null, (s,e) => { if (view.CanGoBack) view.GoBack(); });
+        bool nozomanu = url == "https://nozomanu-fushi.online/";
+        if (nozomanu) bar.Items.Add("Capítulos", null, (s,e) => view.CoreWebView2.Navigate(url + "#Chapters_List"));
         bar.Items.Add("Recarregar", null, (s,e) => view.Reload());
         bar.Items.Add("Downloads", null, (s,e) => view.CoreWebView2.OpenDefaultDownloadDialog());
         bar.Items.Add(address);
@@ -36,6 +38,19 @@ class Online : Form {
                 var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ninive", "WebView");
                 await view.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, profile));
                 var web = view.CoreWebView2;
+                if (nozomanu) {
+                    string script;
+                    using (var stream = typeof(Online).Assembly.GetManifestResourceStream("nozomanu.js"))
+                    using (var input = new StreamReader(stream)) script = input.ReadToEnd();
+                    bool first = true;
+                    web.NavigationCompleted += async (_,a) => {
+                        if (!a.IsSuccess || !web.Source.StartsWith(url, StringComparison.Ordinal)) return;
+                        var prefix = first ? "window.niniveAutoResume=true;" : "window.niniveAutoResume=false;";
+                        first = false;
+                        try { await web.ExecuteScriptAsync(prefix + script); }
+                        catch (InvalidOperationException) { /* Closed during navigation. */ }
+                    };
+                }
                 web.Settings.IsWebMessageEnabled = false;
                 web.PermissionRequested += (_,a) => a.State = CoreWebView2PermissionState.Deny;
                 web.NavigationStarting += (_,a) => a.Cancel = !a.Uri.StartsWith("https://") || Block(a.Uri, true);

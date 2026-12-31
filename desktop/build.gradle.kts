@@ -49,6 +49,7 @@ sourceSets["main"].kotlin.srcDir(generateVersion)
 // Bibliotecas nativas (native/windows) vão para app\resources da instalação.
 val buildBrowser = tasks.register<Exec>("buildBrowser") {
     inputs.dir("browser")
+    inputs.file(rootProject.file("android/src/main/assets/nozomanu.js"))
     outputs.dir(layout.buildDirectory.dir("browser/out"))
     commandLine("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file("browser/build.ps1"))
 }

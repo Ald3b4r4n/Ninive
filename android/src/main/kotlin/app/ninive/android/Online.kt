@@ -21,20 +21,54 @@ fun MainActivity.showOnline(app: AppState, url: String) {
 
     val dialog = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar)
     val web = WebView(this)
-    val address = TextView(this).apply { maxLines = 2 }
-    val bar = LinearLayout(this)
-    fun back() { if (web.canGoBack()) web.goBack() else dialog.dismiss() }
-    fun button(label: String, action: () -> Unit) {
-        bar.addView(Button(this).apply { text = label; setOnClickListener { action() } })
+    val nozomanu = url == "https://nozomanu-fushi.online/"
+    val reader = if (nozomanu) assets.open("nozomanu.js").bufferedReader().use { it.readText() } else null
+    var firstOpen = true
+    fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    val address = TextView(this).apply {
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        textSize = 14f
+        setTextColor(0xff192840.toInt())
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
     }
-    button("Voltar") { back() }
-    button("Atualizar") { web.reload() }
-    button("Fechar") { dialog.dismiss() }
+    val bar = LinearLayout(this).apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        setBackgroundColor(0xfff4f6fa.toInt())
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        elevation = dp(2).toFloat()
+    }
+    fun chapters() = web.loadUrl(url + "#Chapters_List")
+    fun back() {
+        if (web.canGoBack()) web.goBack()
+        else if (nozomanu && web.url?.contains("/manga/") == true) chapters()
+        else dialog.dismiss()
+    }
+    fun button(symbol: String, label: String, action: () -> Unit) {
+        bar.addView(TextView(this).apply {
+            text = symbol
+            contentDescription = label
+            tooltipText = label
+            gravity = android.view.Gravity.CENTER
+            textSize = 23f
+            setTextColor(0xff204c90.toInt())
+            val attrs = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackgroundBorderless))
+            background = attrs.getDrawable(0)
+            attrs.recycle()
+            isFocusable = true
+            setOnClickListener { action() }
+        }, dp(48), dp(48))
+    }
+    button("←", "Voltar") { back() }
+    bar.addView(address, LinearLayout.LayoutParams(0, -2, 1f))
+    if (nozomanu) button("☰", "Capítulos") { chapters() }
+    button("↻", "Atualizar") { web.reload() }
+    button("×", "Fechar") { dialog.dismiss() }
     dialog.setContentView(LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         fitsSystemWindows = true
         addView(bar)
-        addView(address)
+
         addView(web, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
     })
     dialog.setOnDismissListener { web.destroy() }
@@ -64,6 +98,10 @@ fun MainActivity.showOnline(app: AppState, url: String) {
                         request.url.lastPathSegment.orEmpty().endsWith(".js", true)))
                 WebResourceResponse("text/plain", "UTF-8", byteArrayOf().inputStream()) else null
         override fun onPageFinished(view: WebView, url: String) {
+            if (reader != null && Uri.parse(url).host == "nozomanu-fushi.online") {
+                view.evaluateJavascript("window.niniveAutoResume = $firstOpen;\n$reader", null)
+                firstOpen = false
+            }
             view.evaluateJavascript("""
                 (() => {
                     const meta = document.querySelector("meta[name=viewport]");
@@ -75,7 +113,13 @@ fun MainActivity.showOnline(app: AppState, url: String) {
             """.trimIndent(), null)
         }
         override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
-            address.text = Uri.parse(url).host
+            val uri = Uri.parse(url)
+            val number = uri.lastPathSegment?.substringAfterLast("-chapter-", "")
+            address.text = when {
+                !nozomanu || uri.host != "nozomanu-fushi.online" -> uri.host
+                !number.isNullOrBlank() -> "Capítulo $number"
+                else -> "Nozomanu Fushi"
+            }
         }
     }
     web.setDownloadListener { link, agent, disposition, mime, _ ->

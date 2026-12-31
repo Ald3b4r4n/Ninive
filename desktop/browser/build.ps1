@@ -1,3 +1,4 @@
+$ProgressPreference = 'SilentlyContinue'
 $env:PSModulePath = "$PSHOME\Modules;" + $env:PSModulePath
 $ErrorActionPreference = 'Stop'
 $dir = "$PSScriptRoot/../build/browser"
@@ -12,5 +13,5 @@ Expand-Archive $zip "$dir/sdk" -Force
 $out = New-Item -ItemType Directory -Force "$dir/out"
 Copy-Item "$dir/sdk/lib/net462/Microsoft.Web.WebView2.Core.dll","$dir/sdk/lib/net462/Microsoft.Web.WebView2.WinForms.dll","$dir/sdk/runtimes/win-x64/native/WebView2Loader.dll" $out
 Copy-Item "$dir/sdk/LICENSE.txt" "$out\WebView2-LICENSE.txt"
-& "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 "/out:$out\Online.exe" "/r:$out\Microsoft.Web.WebView2.Core.dll" "/r:$out\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Online.cs"
+& "$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe "/resource:$PSScriptRoot\..\..\android\src\main\assets\nozomanu.js,nozomanu.js" /platform:x64 "/out:$out\Online.exe" "/r:$out\Microsoft.Web.WebView2.Core.dll" "/r:$out\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Online.cs"
 exit $LASTEXITCODE
