@@ -116,6 +116,12 @@ Os pacotes do Windows já trazem o Java. As fontes online usam o WebView2 Runtim
 quando o app pedir: com ele, o Nínive tem seu próprio navegador de pastas e aceita **qualquer pasta**, inclusive a raiz de
 Download e o cartão de memória (o seletor do Android recusa algumas delas).
 
+## Novidades da 1.1.7
+
+- Três novas fontes online em **Adicionar → Fontes online**. Agora são sete, incluindo MANGA MILLION, Comikey Brasil e Manhwa18 (18+).
+- Abra **☰** no Android ou **Capítulos** no Windows para consultar o histórico da fonte e retomar a leitura.
+- Nas seis fontes que receberam o novo menu, você também pode marcar a leitura manualmente. A posição salva depende das páginas e dos controles que cada site disponibiliza. O histórico fica no aparelho.
+
 ## Novidades da 1.1.6
 
 - No Nozomanu Fushi, a lista de capítulos mostra o que você já leu, o que está em andamento e quantos capítulos terminou.

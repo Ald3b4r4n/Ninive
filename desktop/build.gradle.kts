@@ -50,6 +50,7 @@ sourceSets["main"].kotlin.srcDir(generateVersion)
 val buildBrowser = tasks.register<Exec>("buildBrowser") {
     inputs.dir("browser")
     inputs.file(rootProject.file("android/src/main/assets/nozomanu.js"))
+    inputs.file(rootProject.file("android/src/main/assets/online-reader.js"))
     outputs.dir(layout.buildDirectory.dir("browser/out"))
     commandLine("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file("browser/build.ps1"))
 }

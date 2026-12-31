@@ -27,7 +27,14 @@ class Online : Form {
         var bar = new ToolStrip();
         bar.Items.Add("Voltar", null, (s,e) => { if (view.CanGoBack) view.GoBack(); });
         bool nozomanu = url == "https://nozomanu-fushi.online/";
-        if (nozomanu) bar.Items.Add("Capítulos", null, (s,e) => view.CoreWebView2.Navigate(url + "#Chapters_List"));
+        string origin = new Uri(url).GetLeftPart(UriPartial.Authority) + "/";
+        bar.Items.Add("Capítulos", null, async (s,e) => {
+            var browser = view.CoreWebView2;
+            if (nozomanu) browser.Navigate(url + "#Chapters_List");
+            else if (!browser.Source.StartsWith(origin, StringComparison.Ordinal)) browser.Navigate(url);
+            else try { await browser.ExecuteScriptAsync("window.niniveMenu?.()"); }
+                 catch (InvalidOperationException) { }
+        });
         bar.Items.Add("Recarregar", null, (s,e) => view.Reload());
         bar.Items.Add("Downloads", null, (s,e) => view.CoreWebView2.OpenDefaultDownloadDialog());
         bar.Items.Add(address);
@@ -38,13 +45,13 @@ class Online : Form {
                 var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ninive", "WebView");
                 await view.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, profile));
                 var web = view.CoreWebView2;
-                if (nozomanu) {
+                {
                     string script;
-                    using (var stream = typeof(Online).Assembly.GetManifestResourceStream("nozomanu.js"))
+                    using (var stream = typeof(Online).Assembly.GetManifestResourceStream(nozomanu ? "nozomanu.js" : "online-reader.js"))
                     using (var input = new StreamReader(stream)) script = input.ReadToEnd();
                     bool first = true;
                     web.NavigationCompleted += async (_,a) => {
-                        if (!a.IsSuccess || !web.Source.StartsWith(url, StringComparison.Ordinal)) return;
+                        if (!a.IsSuccess || !web.Source.StartsWith(origin, StringComparison.Ordinal)) return;
                         var prefix = first ? "window.niniveAutoResume=true;" : "window.niniveAutoResume=false;";
                         first = false;
                         try { await web.ExecuteScriptAsync(prefix + script); }

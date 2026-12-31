@@ -22,7 +22,8 @@ fun MainActivity.showOnline(app: AppState, url: String) {
     val dialog = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar)
     val web = WebView(this)
     val nozomanu = url == "https://nozomanu-fushi.online/"
-    val reader = if (nozomanu) assets.open("nozomanu.js").bufferedReader().use { it.readText() } else null
+    val origin = Uri.parse(url).host
+    val reader = assets.open(if (nozomanu) "nozomanu.js" else "online-reader.js").bufferedReader().use { it.readText() }
     var firstOpen = true
     fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     val address = TextView(this).apply {
@@ -38,7 +39,11 @@ fun MainActivity.showOnline(app: AppState, url: String) {
         setPadding(dp(4), dp(4), dp(4), dp(4))
         elevation = dp(2).toFloat()
     }
-    fun chapters() = web.loadUrl(url + "#Chapters_List")
+    fun chapters() {
+        if (nozomanu) web.loadUrl(url + "#Chapters_List")
+        else if (Uri.parse(web.url.orEmpty()).host == origin) web.evaluateJavascript("window.niniveMenu?.()", null)
+        else web.loadUrl(url)
+    }
     fun back() {
         if (web.canGoBack()) web.goBack()
         else if (nozomanu && web.url?.contains("/manga/") == true) chapters()
@@ -61,7 +66,7 @@ fun MainActivity.showOnline(app: AppState, url: String) {
     }
     button("←", "Voltar") { back() }
     bar.addView(address, LinearLayout.LayoutParams(0, -2, 1f))
-    if (nozomanu) button("☰", "Capítulos") { chapters() }
+    button("☰", "Capítulos e histórico") { chapters() }
     button("↻", "Atualizar") { web.reload() }
     button("×", "Fechar") { dialog.dismiss() }
     dialog.setContentView(LinearLayout(this).apply {
@@ -98,7 +103,7 @@ fun MainActivity.showOnline(app: AppState, url: String) {
                         request.url.lastPathSegment.orEmpty().endsWith(".js", true)))
                 WebResourceResponse("text/plain", "UTF-8", byteArrayOf().inputStream()) else null
         override fun onPageFinished(view: WebView, url: String) {
-            if (reader != null && Uri.parse(url).host == "nozomanu-fushi.online") {
+            if (Uri.parse(url).host == origin && Uri.parse(url).scheme == "https") {
                 view.evaluateJavascript("window.niniveAutoResume = $firstOpen;\n$reader", null)
                 firstOpen = false
             }
